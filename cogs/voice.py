@@ -20,6 +20,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import logging
+import asyncio
 from typing import Optional
 
 from config import COLOR_SUCCESS, COLOR_PRIMARY
@@ -32,7 +33,9 @@ class Voice(commands.Cog):
     def __init__(self, bot: commands.Bot, db: Database):
         self.bot = bot
         self.db = db
-        self.bot.loop.create_task(self.cleanup_orphan_channels())
+
+    async def cog_load(self):
+        asyncio.create_task(self.cleanup_orphan_channels())
 
     async def cleanup_orphan_channels(self):
         """Bereinigt verwaiste temporäre Sprachkanäle nach einem Bot-Neustart"""
