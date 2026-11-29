@@ -23,7 +23,10 @@ import logging
 from datetime import datetime
 from typing import Optional, Literal
 
-from config import RANGLISTEN_DATEN, COLOR_PRIMARY, COLOR_WARNING, COLOR_SUCCESS, DEV_FOOTER
+from config import (
+    RANGLISTEN_DATEN, COLOR_PRIMARY, COLOR_WARNING, COLOR_SUCCESS, 
+    DEV_FOOTER, DEV_NAME, DEV_DISCORD_ID, DEV_MENTION
+)
 from database.db import Database
 
 logger = logging.getLogger("roa.rangliste")
@@ -50,6 +53,25 @@ class Rangliste(commands.Cog):
             timestamp=datetime.now()
         )
         
+        # Befehle zur Rangliste
+        embed.add_field(
+            name="⚙️ Befehle & Steuerung",
+            value=(
+                "• `/rangliste pause [grund]` — Friert die Liste für Tryouts/Events ein\n"
+                "• `/rangliste resume` — Setzt die 3-Minuten-Rotation fort\n"
+                "• `/rangliste pin [fraktion]` — Fixiert das Embed dauerhaft\n"
+                "• `/rangliste status` — Zeigt den aktuellen Status an"
+            ),
+            inline=False
+        )
+
+        # Entwickler-Attribution mit interaktivem Mention-Tag
+        embed.add_field(
+            name="🛠️ Entwicklung",
+            value=f"Programmiert von {DEV_MENTION}",
+            inline=False
+        )
+
         if is_paused:
             reason_text = f" • Grund: {pause_reason}" if pause_reason else ""
             embed.set_footer(text=f"ROA • ⏸️ Pausiert (TO-Modus{reason_text}) • {DEV_FOOTER}")

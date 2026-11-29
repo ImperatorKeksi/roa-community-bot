@@ -30,9 +30,10 @@ DEV_ROLE = "IT-Systemelektroniker | Entwickler & Gamer"
 DEV_MOTTO = "Wissen wächst, wenn man es teilt. 🍪"
 DEV_WEBSITE = "https://guns.lol/imperatorkeksi"
 DEV_DISCORD_ID = "660922908427812885"
+DEV_MENTION = f"<@{DEV_DISCORD_ID}>"
 DEV_GITHUB_USER = "ImperatorKeksi"
 DEFAULT_GITHUB_URL = f"https://github.com/{DEV_GITHUB_USER}/roa-community-bot"
-DEV_FOOTER = f"Programmiert von {DEV_NAME} • DC-ID: {DEV_DISCORD_ID}"
+DEV_FOOTER = f"Programmiert von @{DEV_NAME}"
 FOOTER_TEMPLATE = f"ROA Community • {DEV_FOOTER}"
 
 # Star Wars GAR Rangstrukturen (Exakt nach ROA Server-Tabelle)

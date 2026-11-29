@@ -136,6 +136,21 @@ class Database:
                 )
             """)
 
+            # 3b. Einheiten-Status-Slots (Aktueller Stand der Einheiten: Besetzt, Frei, Gesperrt, Testzeit)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS unit_slots (
+                    guild_id INTEGER NOT NULL,
+                    unit_name TEXT NOT NULL,
+                    position TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'Frei',
+                    discord_user_id INTEGER,
+                    discord_user_name TEXT,
+                    ic_name TEXT,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (guild_id, unit_name, position)
+                )
+            """)
+
             # 4. Automatische Live-Roster-Embeds für Einheiten
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS unit_rosters (
@@ -306,6 +321,46 @@ class Database:
                     message_id = excluded.message_id
             """, (guild_id, channel_id, message_id, unit_name))
             await db.commit()
+
+    async def set_unit_slot(self, guild_id: int, unit_name: str, position: str, status: str, 
+                            user_id: Optional[int] = None, user_name: Optional[str] = None, ic_name: Optional[str] = None):
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                INSERT INTO unit_slots (guild_id, unit_name, position, status, discord_user_id, discord_user_name, ic_name, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(guild_id, unit_name, position) DO UPDATE SET
+                    status = excluded.status,
+                    discord_user_id = excluded.discord_user_id,
+                    discord_user_name = excluded.discord_user_name,
+                    ic_name = excluded.ic_name,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (guild_id, unit_name, position, status, user_id, user_name, ic_name))
+            await db.commit()
+
+    async def get_unit_slots(self, guild_id: int, unit_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            if unit_name:
+                cursor = await db.execute("SELECT * FROM unit_slots WHERE guild_id = ? AND LOWER(unit_name) = LOWER(?)", (guild_id, unit_name))
+            else:
+                cursor = await db.execute("SELECT * FROM unit_slots WHERE guild_id = ?", (guild_id,))
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
+    async def reset_unit_slot(self, guild_id: int, unit_name: str, position: str) -> bool:
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute("""
+                INSERT INTO unit_slots (guild_id, unit_name, position, status, discord_user_id, discord_user_name, ic_name, updated_at)
+                VALUES (?, ?, ?, 'Frei', NULL, NULL, NULL, CURRENT_TIMESTAMP)
+                ON CONFLICT(guild_id, unit_name, position) DO UPDATE SET
+                    status = 'Frei',
+                    discord_user_id = NULL,
+                    discord_user_name = NULL,
+                    ic_name = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (guild_id, unit_name, position))
+            await db.commit()
+            return cursor.rowcount > 0
 
     async def get_unit_rosters(self, guild_id: int, unit_name: Optional[str] = None) -> List[Dict[str, Any]]:
         async with aiosqlite.connect(self.db_path) as db:
