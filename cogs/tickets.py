@@ -370,7 +370,7 @@ class BaseTicketModal(ui.Modal):
 
         elif ticket_type == "einheit":
             self.ic_name = ui.TextInput(label="IC-Name & aktueller Rang", placeholder="z. B. CT-1234 Keks | Sergeant", max_length=100, required=True)
-            self.einheit = ui.TextInput(label="Gewünschte Einheit", placeholder="z. B. 605th Bataillon, 27st, Navy, ST...", max_length=100, required=True)
+            self.einheit = ui.TextInput(label="Gewünschte Einheit", placeholder="z. B. 605th, 27st, Clone Regiment, Navy, AVP...", max_length=100, required=True)
             self.position = ui.TextInput(label="Angestrebte Position (EL oder Stellv.)", placeholder="z. B. Einheitsleitung oder Stellv. Einheitsleitung", max_length=100, required=True)
             self.erfahrung = ui.TextInput(label="Führungserfahrung & Qualifikation", style=discord.TextStyle.paragraph, placeholder="Welche Führungserfahrung bringst du mit?", required=True)
             self.konzept = ui.TextInput(label="Konzept & Pläne für die Einheit", style=discord.TextStyle.paragraph, placeholder="Was möchtest du in der Einheit aufbauen/verbessern?", required=True)
