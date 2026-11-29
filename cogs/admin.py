@@ -241,8 +241,7 @@ class Admin(commands.Cog):
             color=COLOR_PRIMARY,
             timestamp=datetime.now()
         )
-        embed.set_footer(text=f"Insgesamt {len(db_files)} Backups gespeichert")
-        embed.set_footer(text=f"ROA Dashboard • {DEV_FOOTER}")
+        embed.set_footer(text=f"Insgesamt {len(db_files)} Backups gespeichert • {DEV_FOOTER}")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 

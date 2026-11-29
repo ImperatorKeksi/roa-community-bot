@@ -61,7 +61,10 @@ class Rangliste(commands.Cog):
     @tasks.loop(minutes=3)
     async def rotate_loop(self):
         """Hintergrund-Task: Wechselt alle 3 Minuten das Embed durch"""
-        await self.bot.wait_until_ready()
+        try:
+            await self.bot.wait_until_ready()
+        except RuntimeError:
+            return
         
         active_entries = await self.db.get_all_active_ranglisten()
         for entry in active_entries:
@@ -100,7 +103,10 @@ class Rangliste(commands.Cog):
 
     @rotate_loop.before_loop
     async def before_rotate(self):
-        await self.bot.wait_until_ready()
+        try:
+            await self.bot.wait_until_ready()
+        except RuntimeError:
+            pass
 
     # ==========================
     # SLASH COMMANDS (/rangliste)

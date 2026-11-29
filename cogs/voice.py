@@ -39,8 +39,8 @@ class Voice(commands.Cog):
 
     async def cleanup_orphan_channels(self):
         """Bereinigt verwaiste temporäre Sprachkanäle nach einem Bot-Neustart"""
-        await self.bot.wait_until_ready()
         try:
+            await self.bot.wait_until_ready()
             records = await self.db.get_all_temp_voices()
             for rec in records:
                 chan_id = rec["channel_id"]

@@ -103,10 +103,9 @@ class Database:
                 )
             """)
 
-            # Performance-Indizes
+            # Performance-Indizes für Geburtstage
             await db.execute("CREATE INDEX IF NOT EXISTS idx_birthdays_today ON birthdays (day, month);")
             await db.execute("CREATE INDEX IF NOT EXISTS idx_birthdays_lookup ON birthdays (guild_id, month, day);")
-            await db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_user_status ON tickets (guild_id, user_id, status);")
 
             # 2. Ranglisten-Embed Einstellungen (3-Minuten-Rotation)
             await db.execute("""
@@ -161,6 +160,7 @@ class Database:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_user_status ON tickets (guild_id, user_id, status);")
 
             # 6. Temporäre Voice-Kanäle
             await db.execute("""
@@ -419,12 +419,21 @@ class Database:
             return [dict(r) for r in rows]
 
     async def get_today_birthdays(self, day: int, month: int) -> List[Dict[str, Any]]:
+        import calendar
+        from datetime import date
+        current_year = date.today().year
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
-            cursor = await db.execute("""
-                SELECT * FROM birthdays 
-                WHERE day = ? AND month = ?
-            """, (day, month))
+            if month == 2 and day == 28 and not calendar.isleap(current_year):
+                cursor = await db.execute("""
+                    SELECT * FROM birthdays 
+                    WHERE (day = 28 AND month = 2) OR (day = 29 AND month = 2)
+                """)
+            else:
+                cursor = await db.execute("""
+                    SELECT * FROM birthdays 
+                    WHERE day = ? AND month = ?
+                """, (day, month))
             rows = await cursor.fetchall()
             return [dict(r) for r in rows]
 

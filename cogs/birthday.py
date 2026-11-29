@@ -115,7 +115,10 @@ class Birthday(commands.Cog):
     @tasks.loop(minutes=30)
     async def birthday_check_loop(self):
         """Prüft alle 30 Minuten auf Geburtstage, gratuliert und vergibt/entzieht Rollen"""
-        await self.bot.wait_until_ready()
+        try:
+            await self.bot.wait_until_ready()
+        except RuntimeError:
+            return
         today = date.today()
 
         for guild in self.bot.guilds:
@@ -178,7 +181,10 @@ class Birthday(commands.Cog):
 
     @birthday_check_loop.before_loop
     async def before_check(self):
-        await self.bot.wait_until_ready()
+        try:
+            await self.bot.wait_until_ready()
+        except RuntimeError:
+            pass
 
     # ==========================
     # SLASH COMMANDS (/geburtstag)

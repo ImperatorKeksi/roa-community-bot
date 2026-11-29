@@ -327,10 +327,14 @@ class TicketControlView(ui.View):
 
         await self.db.update_ticket(interaction.channel_id, claimed_by_id=interaction.user.id, status="claimed")
         
-        button.disabled = True
-        button.label = f"Bearbeitet von {interaction.user.name}"
+        # Erstelle eine aktualisierte View für diese Nachricht, ohne die persistente Singleton-View zu mutieren
+        updated_view = TicketControlView(self.bot, self.db)
+        for child in updated_view.children:
+            if isinstance(child, ui.Button) and child.custom_id == "ticket_claim":
+                child.disabled = True
+                child.label = f"Bearbeitet von {interaction.user.name[:20]}"
         try:
-            await interaction.message.edit(view=self)
+            await interaction.message.edit(view=updated_view)
         except Exception:
             pass
 
