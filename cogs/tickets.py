@@ -28,10 +28,42 @@ from datetime import datetime
 import io
 import os
 
-from config import COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, TICKET_CATEGORIES, DEV_FOOTER
+from config import (
+    COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, TICKET_CATEGORIES, DEV_FOOTER,
+    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_SUPPORT, ROLE_ID_FRAKTIONSVERWALTUNG
+)
 from database.db import Database
 
 logger = logging.getLogger("roa.tickets")
+
+
+def get_unit_leader_role(guild: discord.Guild, unit_str: str) -> Optional[discord.Role]:
+    """Findet die offizielle Einheitsleiter-Rolle passend zur Einheiteneingabe."""
+    unit_lower = unit_str.lower()
+    if "medical" in unit_lower or "medic" in unit_lower:
+        match_key = "medical"
+    elif "605" in unit_lower:
+        match_key = "605th"
+    elif "27" in unit_lower:
+        match_key = "27st"
+    elif "schock" in unit_lower or "st" in unit_lower.split():
+        match_key = "schocktruppen"
+    elif "navy" in unit_lower or "flotte" in unit_lower or "avp" in unit_lower:
+        match_key = "navy"
+    elif "engin" in unit_lower or "ec" in unit_lower.split():
+        match_key = "engin"
+    else:
+        match_key = None
+
+    for role in guild.roles:
+        r_name = role.name.lower()
+        if "einheits leiter" in r_name and "stellv" not in r_name:
+            if match_key and match_key in r_name:
+                return role
+            for word in unit_lower.split():
+                if len(word) >= 3 and word in r_name:
+                    return role
+    return None
 
 
 # ==========================================
@@ -59,6 +91,18 @@ class BaseTicketModal(ui.Modal):
             self.add_item(self.erfahrung)
             self.add_item(self.motivation)
 
+        elif ticket_type == "einheit":
+            self.ic_name = ui.TextInput(label="IC-Name & aktueller Rang", placeholder="z. B. CT-1234 Keks | Sergeant", max_length=100, required=True)
+            self.einheit = ui.TextInput(label="Gewünschte Einheit", placeholder="z. B. 605th Bataillon, 27st, Navy, ST...", max_length=100, required=True)
+            self.position = ui.TextInput(label="Angestrebte Position (EL oder Stellv.)", placeholder="z. B. Einheitsleitung oder Stellv. Einheitsleitung", max_length=100, required=True)
+            self.erfahrung = ui.TextInput(label="Führungserfahrung & Qualifikation", style=discord.TextStyle.paragraph, placeholder="Welche Führungserfahrung bringst du mit?", required=True)
+            self.konzept = ui.TextInput(label="Konzept & Pläne für die Einheit", style=discord.TextStyle.paragraph, placeholder="Was möchtest du in der Einheit aufbauen/verbessern?", required=True)
+            self.add_item(self.ic_name)
+            self.add_item(self.einheit)
+            self.add_item(self.position)
+            self.add_item(self.erfahrung)
+            self.add_item(self.konzept)
+
         elif ticket_type == "skin":
             self.skin_ic = ui.TextInput(
                 label="IC-Name & Rang",
@@ -67,33 +111,19 @@ class BaseTicketModal(ui.Modal):
                 required=True
             )
             self.skin_model = ui.TextInput(
-                label="Rüstungs-Modell (ARC, Klon, ARF, Pilot)",
-                placeholder="z. B. Phase 2 Klon, ARC Rüstung, ARF, Pilot",
-                max_length=100,
-                required=True
-            )
-            self.skin_attachments = ui.TextInput(
-                label="Gewünschte Attachments",
-                placeholder="z. B. Pauldron, Kama, Visor, Pouches, Antenne...",
-                max_length=100,
-                required=True
-            )
-            self.skin_einheit = ui.TextInput(
-                label="Einheit & Farbauswahl (HEX)",
-                placeholder="z. B. 605th (#2412AE), 27st (#2A8B7A), ST (#851E1E)...",
+                label="Gewünschtes Rüstungs-Modell",
+                placeholder="z. B. Phase 2 Klon, ARC Rüstung, ARF, Pilot...",
                 max_length=100,
                 required=True
             )
             self.skin_details = ui.TextInput(
-                label="Besonderheiten & Farbakzente",
+                label="Erste Notizen / Wünsche (Optional)",
                 style=discord.TextStyle.paragraph,
-                placeholder="Wo sollen Farbakzente hin? Textur-Link oder Datei gleich im Chat hochladen...",
-                required=True
+                placeholder="Attachments, Einheitenfarben und Vorlagen wählst du gleich im Ticket per Dropdown!",
+                required=False
             )
             self.add_item(self.skin_ic)
             self.add_item(self.skin_model)
-            self.add_item(self.skin_attachments)
-            self.add_item(self.skin_einheit)
             self.add_item(self.skin_details)
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -117,10 +147,51 @@ class BaseTicketModal(ui.Modal):
             clean_name = interaction.user.name.lower().replace(" ", "-")[:15]
             channel_name = f"{prefix}-{clean_name}"
 
-            # Kategorie-spezifische Rolle ermitteln
-            role_key = f"ticket_role_{self.ticket_type}"
-            target_role_id = cfg.get(role_key) or cfg.get("ticket_support_role_id")
-            assigned_role = guild.get_role(target_role_id) if target_role_id else None
+            # Rollen ermitteln, die gepingt und berechtigt werden sollen
+            roles_to_ping = []
+
+            if self.ticket_type == "support":
+                r_id = cfg.get("ticket_role_support") or ROLE_ID_SUPPORT
+                r = guild.get_role(r_id)
+                if r: roles_to_ping.append(r)
+            elif self.ticket_type == "team":
+                # AlDarkVikex: Bei Team Bewerbung Team Leitung sowie Stellv.
+                tl_id = cfg.get("ticket_role_team") or ROLE_ID_TEAM_LEITUNG
+                r1 = guild.get_role(tl_id)
+                r2 = guild.get_role(ROLE_ID_STELLV_TEAM_LEITUNG)
+                if r1 and r1 not in roles_to_ping: roles_to_ping.append(r1)
+                if r2 and r2 not in roles_to_ping: roles_to_ping.append(r2)
+            elif self.ticket_type == "einheit":
+                # AlDarkVikex: Für Einheit bewerben Projektleitung & Fraktionsteam
+                r_leitung = guild.get_role(ROLE_ID_LEITUNG)
+                r_fraktion = guild.get_role(ROLE_ID_FRAKTIONSVERWALTUNG)
+                if r_leitung and r_leitung not in roles_to_ping: roles_to_ping.append(r_leitung)
+                if r_fraktion and r_fraktion not in roles_to_ping: roles_to_ping.append(r_fraktion)
+
+                # Optionale Admin-Konfigurationsrolle
+                if cfg.get("ticket_role_einheit"):
+                    r_custom = guild.get_role(cfg["ticket_role_einheit"])
+                    if r_custom and r_custom not in roles_to_ping: roles_to_ping.append(r_custom)
+
+                # AlDarkVikex: Für Stellv. zusätzlich der jeweilige Einheitsleiter
+                pos_lower = self.position.value.lower()
+                is_stellv = any(k in pos_lower for k in ["stellv", "vize", "2.", "zweiter", "co"])
+                if is_stellv:
+                    el_role = get_unit_leader_role(guild, self.einheit.value)
+                    if el_role and el_role not in roles_to_ping:
+                        roles_to_ping.append(el_role)
+            elif self.ticket_type == "bauteam":
+                r_id = cfg.get("ticket_role_bauteam") or ROLE_ID_TEAM_LEITUNG
+                r = guild.get_role(r_id)
+                if r: roles_to_ping.append(r)
+            elif self.ticket_type == "eventteam":
+                r_id = cfg.get("ticket_role_eventteam") or ROLE_ID_TEAM_LEITUNG
+                r = guild.get_role(r_id)
+                if r: roles_to_ping.append(r)
+            elif self.ticket_type == "skin":
+                r_id = cfg.get("ticket_role_skin") or ROLE_ID_TEAM_LEITUNG
+                r = guild.get_role(r_id)
+                if r: roles_to_ping.append(r)
 
             # Bot Member ermitteln
             me = guild.me or guild.get_member(self.bot.user.id)
@@ -133,8 +204,8 @@ class BaseTicketModal(ui.Modal):
             if me:
                 overwrites[me] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, manage_channels=True, manage_messages=True)
 
-            if assigned_role:
-                overwrites[assigned_role] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, attach_files=True)
+            for r in roles_to_ping:
+                overwrites[r] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, attach_files=True)
 
             ticket_channel = await guild.create_text_channel(
                 name=channel_name,
@@ -153,13 +224,21 @@ class BaseTicketModal(ui.Modal):
                     f"**Erfahrungen:**\n{self.erfahrung.value}\n\n"
                     f"**Motivation:**\n{self.motivation.value}"
                 )
+            elif self.ticket_type == "einheit":
+                reason_summary = (
+                    f"👤 **IC-Name & Rang:** {self.ic_name.value}\n"
+                    f"🛡️ **Gewünschte Einheit:** {self.einheit.value}\n"
+                    f"⭐ **Angestrebte Position:** {self.position.value}\n\n"
+                    f"📋 **Führungserfahrung:**\n{self.erfahrung.value}\n\n"
+                    f"🎯 **Konzept & Pläne:**\n{self.konzept.value}"
+                )
             elif self.ticket_type == "skin":
+                details_text = self.skin_details.value.strip() if self.skin_details.value else "*Keine zusätzlichen Anmerkungen*"
                 reason_summary = (
                     f"👤 **IC-Name & Rang:** {self.skin_ic.value}\n"
                     f"🪖 **Rüstungs-Modell:** {self.skin_model.value}\n"
-                    f"🎒 **Gewünschte Attachments:** {self.skin_attachments.value}\n"
-                    f"🛡️ **Einheit & Farbauswahl:** {self.skin_einheit.value}\n\n"
-                    f"🎨 **Besonderheiten & Details:**\n{self.skin_details.value}"
+                    f"📝 **Erste Notizen:** {details_text}\n\n"
+                    f"💡 *Attachments, Einheitenfarben und Vorlagen werden unten im Chat konfiguriert.*"
                 )
 
             # In DB speichern
@@ -185,7 +264,7 @@ class BaseTicketModal(ui.Modal):
             embed.set_footer(text=f"ROA Support • {DEV_FOOTER}")
 
             view = TicketControlView(self.bot, self.db)
-            ping_content = f"{interaction.user.mention} {assigned_role.mention if assigned_role else ''}".strip()
+            ping_content = f"{interaction.user.mention} {' '.join(r.mention for r in roles_to_ping)}".strip()
             control_msg = await ticket_channel.send(content=ping_content, embed=embed, view=view)
             try:
                 await control_msg.pin()
@@ -234,6 +313,23 @@ class BaseTicketModal(ui.Modal):
                 )
                 guide_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
 
+                # 1. Interaktiver Skin-Konfigurator mit Dropdown-Menüs
+                config_embed = discord.Embed(
+                    title="⚙️ Interaktiver Skin-Konfigurator",
+                    description=(
+                        "Wähle hier direkt deine Konfiguration über die Menüs aus:\n\n"
+                        "1️⃣ **Rüstungs-Modell** — Klon Phase 2, ARC mit Gear, ARF, Pilot\n"
+                        "2️⃣ **Attachments** — Pauldron, Kama, Visor, Pouches (Mehrfachauswahl)\n"
+                        "3️⃣ **Einheit & Farbauswahl** — Offizielle HEX-Farben aller 13 Fraktionen\n\n"
+                        "Deine Auswahl wird automatisch für das Team im Ticket festgehalten!"
+                    ),
+                    color=COLOR_PRIMARY
+                )
+                config_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
+                config_view = SkinConfiguratorView()
+                await ticket_channel.send(embed=config_embed, view=config_view)
+
+                # 2. Interaktive Galerie-Vorschau
                 gallery_view = SkinGalleryView()
                 await ticket_channel.send(embed=guide_embed, view=gallery_view)
 
@@ -626,7 +722,77 @@ class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
 
 
 # ==========================================
-# 6. VIEW: SKIN VORLAGEN & FARBEN INTERAKTIV
+# 6. VIEW: SKIN KONFIGURATOR MIT DROPDOWNS
+# ==========================================
+class ArmorModelSelect(ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(label="Phase 2 Rüstung (Standard Klon)", value="Phase 2 Rüstung", emoji="🪖", description="Standard Phase 2 Klon-Rüstung"),
+            discord.SelectOption(label="ARC Rüstung mit Gear", value="ARC Rüstung mit Gear", emoji="⚡", description="ARC Trooper mit voller Ausrüstung"),
+            discord.SelectOption(label="ARF Rüstung", value="ARF Rüstung", emoji="🔍", description="Advanced Recon Force"),
+            discord.SelectOption(label="Piloten Rüstung", value="Piloten Rüstung", emoji="✈️", description="Flotte & Starfighter Pilotenhelm"),
+        ]
+        super().__init__(placeholder="1️⃣ Rüstungs-Modell auswählen...", options=options, custom_id="skin_model_select", row=0)
+
+    async def callback(self, interaction: discord.Interaction):
+        choice = self.values[0]
+        await interaction.response.send_message(f"🪖 **Rüstungs-Modell ausgewählt:** `{choice}`", ephemeral=False)
+
+
+class AttachmentsSelect(ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(label="Pauldron (Schulterpanzer)", value="Pauldron", emoji="🛡️"),
+            discord.SelectOption(label="Kama (Klon-Rock)", value="Kama", emoji="🥋"),
+            discord.SelectOption(label="Visor (Helmschirm)", value="Visor", emoji="🕶️"),
+            discord.SelectOption(label="Macrobinoculars (Makrofernglas)", value="Macrobinoculars", emoji="🔭"),
+            discord.SelectOption(label="Rangefinder / Antenne", value="Rangefinder", emoji="📡"),
+            discord.SelectOption(label="Chest-Plate (Zusatz-Brustpanzer)", value="Chest-Plate", emoji="🦺"),
+            discord.SelectOption(label="Pouches (Munitionstaschen)", value="Pouches", emoji="🎒"),
+            discord.SelectOption(label="Holster & Pistolentaschen", value="Holster", emoji="🔫"),
+            discord.SelectOption(label="Keine Attachments (Clean)", value="Keine", emoji="⚪"),
+        ]
+        super().__init__(placeholder="2️⃣ Gewünschte Attachments auswählen (Mehrfachauswahl)...", options=options, min_values=1, max_values=6, custom_id="skin_attach_select", row=1)
+
+    async def callback(self, interaction: discord.Interaction):
+        choices = ", ".join(self.values)
+        await interaction.response.send_message(f"🎒 **Attachments ausgewählt:** `{choices}`", ephemeral=False)
+
+
+class UnitColorSelect(ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(label="27st Blackpanther (#2A8B7A)", value="27st (#2A8B7A)", emoji="🟢", description="HEX: #2A8B7A"),
+            discord.SelectOption(label="605th Bataillon (#2412AE)", value="605th (#2412AE)", emoji="🔵", description="HEX: #2412AE"),
+            discord.SelectOption(label="Schocktruppen / ST (#851E1E)", value="ST (#851E1E)", emoji="🔴", description="HEX: #851E1E"),
+            discord.SelectOption(label="27st Medical Corps (#033A06)", value="Medic (#033A06)", emoji="🟢", description="HEX: #033A06"),
+            discord.SelectOption(label="Engineering Company / EC (#C87B38)", value="EC (#C87B38)", emoji="🟠", description="HEX: #C87B38"),
+            discord.SelectOption(label="Flametrooper (#9B5F2B)", value="Flametrooper (#9B5F2B)", emoji="🟤", description="HEX: #9B5F2B"),
+            discord.SelectOption(label="Kamino (#474747)", value="Kamino (#474747)", emoji="⚫", description="HEX: #474747"),
+            discord.SelectOption(label="K9 (#6C6C6C)", value="K9 (#6C6C6C)", emoji="⚪", description="HEX: #6C6C6C"),
+            discord.SelectOption(label="Blaustaffel (#391FFF)", value="Blaustaffel (#391FFF)", emoji="🔷", description="HEX: #391FFF"),
+            discord.SelectOption(label="Goldstaffel (#D4AF37)", value="Goldstaffel (#D4AF37)", emoji="🟡", description="HEX: #D4AF37"),
+            discord.SelectOption(label="Schattenstaffel (#3A3A3A)", value="Schattenstaffel (#3A3A3A)", emoji="⬛", description="HEX: #3A3A3A"),
+            discord.SelectOption(label="Senat Commando (#5A5CFF)", value="Senat Commando (#5A5CFF)", emoji="🔹", description="HEX: #5A5CFF"),
+            discord.SelectOption(label="Clone Regement (#CFCFCF)", value="Clone Regement (#CFCFCF)", emoji="🔘", description="HEX: #CFCFCF"),
+        ]
+        super().__init__(placeholder="3️⃣ Einheit & Einheitenfarbe (HEX) auswählen...", options=options, custom_id="skin_color_select", row=2)
+
+    async def callback(self, interaction: discord.Interaction):
+        choice = self.values[0]
+        await interaction.response.send_message(f"🎨 **Einheit & Farbauswahl festgelegt:** `{choice}`", ephemeral=False)
+
+
+class SkinConfiguratorView(ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.add_item(ArmorModelSelect())
+        self.add_item(AttachmentsSelect())
+        self.add_item(UnitColorSelect())
+
+
+# ==========================================
+# 7. VIEW: SKIN VORLAGEN GALERIE (BILDER)
 # ==========================================
 class SkinGallerySelect(ui.Select):
     def __init__(self):
@@ -689,29 +855,33 @@ class TicketLauncherView(ui.View):
             return
         await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, ticket_type))
 
-    @ui.button(label="Support", style=discord.ButtonStyle.primary, emoji="🎫", custom_id="panel_support")
+    @ui.button(label="Support", style=discord.ButtonStyle.primary, emoji="🎫", custom_id="panel_support", row=0)
     async def btn_support(self, interaction: discord.Interaction, button: ui.Button):
         await self._check_and_open(interaction, "support")
 
-    @ui.button(label="Bewerbung Team", style=discord.ButtonStyle.secondary, emoji="🛡️", custom_id="panel_team")
+    @ui.button(label="Bewerbung Team", style=discord.ButtonStyle.secondary, emoji="🛡️", custom_id="panel_team", row=0)
     async def btn_team(self, interaction: discord.Interaction, button: ui.Button):
         await self._check_and_open(interaction, "team")
 
-    @ui.button(label="Bewerbung Bau-Team", style=discord.ButtonStyle.secondary, emoji="🔨", custom_id="panel_bau")
+    @ui.button(label="Bewerbung Einheit", style=discord.ButtonStyle.secondary, emoji="🎖️", custom_id="panel_einheit", row=0)
+    async def btn_einheit(self, interaction: discord.Interaction, button: ui.Button):
+        await self._check_and_open(interaction, "einheit")
+
+    @ui.button(label="Bewerbung Bau-Team", style=discord.ButtonStyle.secondary, emoji="🔨", custom_id="panel_bau", row=1)
     async def btn_bau(self, interaction: discord.Interaction, button: ui.Button):
         await self._check_and_open(interaction, "bauteam")
 
-    @ui.button(label="Bewerbung Event-Team", style=discord.ButtonStyle.secondary, emoji="🎉", custom_id="panel_event")
+    @ui.button(label="Bewerbung Event-Team", style=discord.ButtonStyle.secondary, emoji="🎉", custom_id="panel_event", row=1)
     async def btn_event(self, interaction: discord.Interaction, button: ui.Button):
         await self._check_and_open(interaction, "eventteam")
 
-    @ui.button(label="Custom Skin", style=discord.ButtonStyle.success, emoji="🎨", custom_id="panel_skin")
+    @ui.button(label="Custom Skin", style=discord.ButtonStyle.success, emoji="🎨", custom_id="panel_skin", row=1)
     async def btn_skin(self, interaction: discord.Interaction, button: ui.Button):
         await self._check_and_open(interaction, "skin")
 
 
 # ==========================================
-# 7. COG DEFINITION
+# 8. COG DEFINITION
 # ==========================================
 class Tickets(commands.Cog):
     def __init__(self, bot: commands.Bot, db: Database):
@@ -721,6 +891,7 @@ class Tickets(commands.Cog):
         self.bot.add_view(TicketLauncherView(self.bot, self.db))
         self.bot.add_view(TicketControlView(self.bot, self.db))
         self.bot.add_view(SkinGalleryView())
+        self.bot.add_view(SkinConfiguratorView())
 
     skin_group = app_commands.Group(name="skin", description="Custom Skin Vorlagen und Einheitenfarben")
 
@@ -786,6 +957,7 @@ class Tickets(commands.Cog):
                 "Wähle unten die passende Kategorie für dein Anliegen:\n\n"
                 "🎫 **Allgemeiner Support** — Fragen, Anliegen, Regelbeschwerden\n"
                 "🛡️ **Bewerbung Server-Team** — Werde Teil unseres Teams\n"
+                "🎖️ **Bewerbung Einheit** — Bewerbung für Einheitsleitung (EL) oder Stellvertretung\n"
                 "🔨 **Bewerbung Bau-Team** — Mappe und gestalte neue Welten\n"
                 "🎉 **Bewerbung Event-Team** — Plane epische Schlachten und Events\n"
                 "🎨 **Custom Skin Ticket** — Beantrage oder reiche deinen eigenen Skin ein\n\n"
@@ -809,6 +981,7 @@ class Tickets(commands.Cog):
     @app_commands.choices(kategorie=[
         app_commands.Choice(name="Allgemeiner Support", value="support"),
         app_commands.Choice(name="Bewerbung: Server-Team", value="team"),
+        app_commands.Choice(name="Bewerbung: Einheit (EL / Stellv.)", value="einheit"),
         app_commands.Choice(name="Bewerbung: Bau-Team", value="bauteam"),
         app_commands.Choice(name="Bewerbung: Event-Team", value="eventteam"),
         app_commands.Choice(name="Custom Skin Ticket", value="skin")

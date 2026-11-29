@@ -114,6 +114,13 @@ RANGLISTEN_DATEN = {
     }
 }
 
+# Offizielle ROA Rollen-IDs für automatische Ticket-Pings (gemäß AlDarkVikex)
+ROLE_ID_LEITUNG = 1571241490980667392             # Republic of Aurek: Leitung
+ROLE_ID_TEAM_LEITUNG = 1571243649172373554        # Republic of Aurek: Team Leitung
+ROLE_ID_STELLV_TEAM_LEITUNG = 1576555959621386251 # Republic of Aurek: Stellv. Team Leitung
+ROLE_ID_SUPPORT = 1571240489959555182             # Republic of Aurek: Support
+ROLE_ID_FRAKTIONSVERWALTUNG = 1576583462062653630 # Republic of Aurek: Fraktionverwaltung
+
 # Standard Ticket-Kategorien
 TICKET_CATEGORIES = {
     "support": {
@@ -125,8 +132,14 @@ TICKET_CATEGORIES = {
     "team": {
         "label": "Bewerbung: Server-Team",
         "emoji": "🛡️",
-        "description": "Bewerbe dich als Teammitglied",
+        "description": "Bewerbe dich als Teammitglied (Teamleitung & Stellv.)",
         "prefix": "team"
+    },
+    "einheit": {
+        "label": "Bewerbung: Einheit (EL / Stellv.)",
+        "emoji": "🎖️",
+        "description": "Bewerbung für Einheitsleitung oder Stellvertretung",
+        "prefix": "einheit"
     },
     "bauteam": {
         "label": "Bewerbung: Bau-Team",

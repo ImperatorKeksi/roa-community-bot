@@ -175,12 +175,13 @@ class Admin(commands.Cog):
         r_bau = f"<@&{cfg['ticket_role_bauteam']}>" if cfg.get("ticket_role_bauteam") else "Standard"
         r_event = f"<@&{cfg['ticket_role_eventteam']}>" if cfg.get("ticket_role_eventteam") else "Standard"
         r_skin = f"<@&{cfg['ticket_role_skin']}>" if cfg.get("ticket_role_skin") else "Standard"
+        r_einheit = f"<@&{cfg['ticket_role_einheit']}>" if cfg.get("ticket_role_einheit") else "Standard"
 
         embed.add_field(
             name="🎫 Tickets & Ping-Rollen",
             value=(
                 f"Logs: {t_logs} | Bewertungen: {t_rates}\n"
-                f"• Support: {r_sup} | Team: {r_team}\n"
+                f"• Support: {r_sup} | Team: {r_team} | Einheit: {r_einheit}\n"
                 f"• Bau-Team: {r_bau} | Event-Team: {r_event} | Skin: {r_skin}"
             ),
             inline=False

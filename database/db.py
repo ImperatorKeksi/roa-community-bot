@@ -79,6 +79,7 @@ class Database:
                 ("ticket_role_bauteam", "INTEGER"),
                 ("ticket_role_eventteam", "INTEGER"),
                 ("ticket_role_skin", "INTEGER"),
+                ("ticket_role_einheit", "INTEGER"),
                 ("birthday_channel_id", "INTEGER"),
                 ("birthday_role_id", "INTEGER"),
                 ("birthday_message_id", "INTEGER"),
