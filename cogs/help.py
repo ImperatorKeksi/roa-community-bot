@@ -20,7 +20,10 @@ from discord.ext import commands
 from discord import app_commands, ui
 from datetime import datetime
 
-from config import COLOR_PRIMARY, COLOR_SUCCESS, DEV_FOOTER, DEFAULT_GITHUB_URL, DEV_WEBSITE, DEV_MOTTO, DEV_ROLE, DEV_REAL_NAME
+from config import (
+    COLOR_PRIMARY, COLOR_SUCCESS, DEV_FOOTER, DEFAULT_GITHUB_URL, 
+    DEV_WEBSITE, DEV_MOTTO, DEV_ROLE, DEV_REAL_NAME, DEV_MENTION, DEV_NAME
+)
 from database.db import Database
 
 class HelpSelect(ui.Select):
@@ -141,28 +144,39 @@ class Help(commands.Cog):
 
         cfg = await self.db.get_settings(interaction.guild_id) if interaction.guild_id else {}
         repo_url = cfg.get("github_url") or DEFAULT_GITHUB_URL
+        clean_repo_name = repo_url.replace("https://github.com/", "")
+        clean_web_name = DEV_WEBSITE.replace("https://", "")
 
         embed = discord.Embed(
             title="📦 Open-Source Quellcode & GitHub Repository",
             description=(
-                "Der **ROA Community Bot** ist 100% transparent und frei zugänglich!\n"
-                "Der vollständige Quellcode aller Module, Datenbank-Architekturen und Cogs "
-                "steht für die Community auf GitHub bereit.\n\n"
-                f"🔗 **GitHub:** [{repo_url}]({repo_url})\n"
-                f"🌐 **Website:** [{DEV_WEBSITE}]({DEV_WEBSITE})"
+                "Der offizielle Discord-Bot der **Republic of Aurek Community** ist 100% transparent und quelloffen!\n"
+                "Der vollständige Quellcode aller Module, Datenbank-Architekturen und Cogs steht für die Community auf GitHub bereit.\n\n"
+                f"🛠️ **Entwicklung:** Programmiert von {DEV_MENTION}\n"
+                f"📦 **Repository:** [{clean_repo_name}]({repo_url})\n"
+                f"🌐 **Website:** [{clean_web_name}]({DEV_WEBSITE})\n\n"
+                f"> *„{DEV_MOTTO}“*"
             ),
             color=COLOR_PRIMARY,
             timestamp=datetime.now()
         )
-        embed.add_field(name="👨‍💻 Entwickler", value=f"**{DEV_REAL_NAME} ({DEV_ROLE})**\n*Imperator Keksi*", inline=False)
-        embed.add_field(name="🌍 Entwickler-Motto", value=f"> *{DEV_MOTTO}*", inline=False)
-        embed.add_field(name="🛠️ Tech-Stack", value="Python 3.11 • discord.py • SQLite (WAL)", inline=True)
-        embed.add_field(name="📜 Lizenz & Hosting", value="Open-Source (MIT) • Proxmox VE", inline=True)
+        embed.add_field(
+            name="⚙️ Tech-Stack",
+            value="• Python 3.11\n• discord.py 2.x\n• SQLite (WAL-Modus)",
+            inline=True
+        )
+        embed.add_field(
+            name="📜 Lizenz & Server",
+            value="• Open-Source (MIT)\n• Proxmox VE (LXC 111)\n• PM2 Cluster",
+            inline=True
+        )
         embed.set_footer(text=f"ROA Open Source • {DEV_FOOTER}")
+        if self.bot.user and self.bot.user.display_avatar:
+            embed.set_thumbnail(url=self.bot.user.display_avatar.url)
 
         view = ui.View()
-        view.add_item(ui.Button(label="GitHub Repository", url=repo_url, style=discord.ButtonStyle.link, emoji="🌐"))
-        view.add_item(ui.Button(label="Entwickler-Website", url=DEV_WEBSITE, style=discord.ButtonStyle.link, emoji="🔗"))
+        view.add_item(ui.Button(label="GitHub Repository", url=repo_url, style=discord.ButtonStyle.link, emoji="📦"))
+        view.add_item(ui.Button(label="Entwickler-Website", url=DEV_WEBSITE, style=discord.ButtonStyle.link, emoji="🌐"))
 
         await interaction.followup.send(embed=embed, view=view)
 
@@ -205,8 +219,11 @@ class Help(commands.Cog):
         )
         embed.add_field(name="Ping", value=f"`{round(self.bot.latency * 1000)} ms`", inline=True)
         embed.add_field(name="Server", value=f"`{len(self.bot.guilds)}`", inline=True)
+        embed.add_field(name="🛠️ Entwicklung", value=f"Programmiert von {DEV_MENTION}", inline=False)
         embed.add_field(name="Hilfe & Befehle", value="Nutze `/help` für das interaktive Handbuch.", inline=False)
         embed.set_footer(text=f"ROA System • {DEV_FOOTER}")
+        if self.bot.user and self.bot.user.display_avatar:
+            embed.set_thumbnail(url=self.bot.user.display_avatar.url)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
