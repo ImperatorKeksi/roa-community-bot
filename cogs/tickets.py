@@ -96,121 +96,156 @@ class BaseTicketModal(ui.Modal):
             self.add_item(self.skin_details)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-        guild = interaction.guild
-        cfg = await self.db.get_settings(guild.id)
+        try:
+            await interaction.response.defer(ephemeral=True)
+            guild = interaction.guild
+            if not guild:
+                await interaction.followup.send("❌ Dieser Befehl kann nur auf einem Server ausgeführt werden.", ephemeral=True)
+                return
 
-        # Kategorie ermitteln
-        category = None
-        if cfg.get("ticket_category_id"):
-            category = guild.get_channel(cfg["ticket_category_id"])
+            logger.info(f"Erstelle Ticket ({self.ticket_type}) für {interaction.user} (ID: {interaction.user.id})...")
+            cfg = await self.db.get_settings(guild.id)
 
-        cat_info = TICKET_CATEGORIES.get(self.ticket_type, TICKET_CATEGORIES["support"])
-        prefix = cat_info["prefix"]
-        channel_name = f"{prefix}-{interaction.user.name[:15]}".lower().replace(" ", "-")
+            # Kategorie ermitteln
+            category = None
+            if cfg.get("ticket_category_id"):
+                category = guild.get_channel(cfg["ticket_category_id"])
 
-        # Kategorie-spezifische Rolle ermitteln
-        role_key = f"ticket_role_{self.ticket_type}"
-        target_role_id = cfg.get(role_key) or cfg.get("ticket_support_role_id")
-        assigned_role = guild.get_role(target_role_id) if target_role_id else None
+            cat_info = TICKET_CATEGORIES.get(self.ticket_type, TICKET_CATEGORIES["support"])
+            prefix = cat_info["prefix"]
+            clean_name = interaction.user.name.lower().replace(" ", "-")[:15]
+            channel_name = f"{prefix}-{clean_name}"
 
-        # Rollen-Rechte aufbauen
-        overwrites = {
-            guild.default_role: discord.PermissionOverwrite(read_messages=False),
-            interaction.user: discord.PermissionOverwrite(read_messages=True, send_messages=True, attach_files=True, embed_links=True),
-            guild.me: discord.PermissionOverwrite(read_messages=True, send_messages=True, manage_channels=True, manage_messages=True)
-        }
+            # Kategorie-spezifische Rolle ermitteln
+            role_key = f"ticket_role_{self.ticket_type}"
+            target_role_id = cfg.get(role_key) or cfg.get("ticket_support_role_id")
+            assigned_role = guild.get_role(target_role_id) if target_role_id else None
 
-        if assigned_role:
-            overwrites[assigned_role] = discord.PermissionOverwrite(read_messages=True, send_messages=True, attach_files=True)
+            # Bot Member ermitteln
+            me = guild.me or guild.get_member(self.bot.user.id)
 
-        ticket_channel = await guild.create_text_channel(
-            name=channel_name,
-            category=category,
-            overwrites=overwrites,
-            topic=f"Ticket von {interaction.user} (ID: {interaction.user.id}) | Typ: {cat_info['label']}"
-        )
+            # Rollen-Rechte aufbauen
+            overwrites = {
+                guild.default_role: discord.PermissionOverwrite(read_messages=False, view_channel=False),
+                interaction.user: discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, attach_files=True, embed_links=True),
+            }
+            if me:
+                overwrites[me] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, manage_channels=True, manage_messages=True)
 
-        # Begründung zusammenfassen
-        reason_summary = ""
-        if self.ticket_type == "support":
-            reason_summary = f"**Thema:** {self.thema.value}\n**Begründung:**\n{self.begruendung.value}"
-        elif self.ticket_type in ["team", "bauteam", "eventteam"]:
-            reason_summary = (
-                f"**Alter & IC:** {self.personalien.value}\n\n"
-                f"**Erfahrungen:**\n{self.erfahrung.value}\n\n"
-                f"**Motivation:**\n{self.motivation.value}"
-            )
-        elif self.ticket_type == "skin":
-            link_val = self.skin_link.value.strip() if self.skin_link.value else "*Kein Link (wird im Kanal hochgeladen)*"
-            reason_summary = (
-                f"👤 **IC-Name & Rang:** {self.skin_ic.value}\n"
-                f"🛡️ **Einheit:** {self.skin_einheit.value}\n"
-                f"🪖 **Klon-Art / Rüstung:** {self.skin_klonart.value}\n"
-                f"🔗 **Textur- / Bild-Link:** {link_val}\n\n"
-                f"🎨 **Besonderheiten & Farbakzente:**\n{self.skin_details.value}"
+            if assigned_role:
+                overwrites[assigned_role] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, attach_files=True)
+
+            ticket_channel = await guild.create_text_channel(
+                name=channel_name,
+                category=category,
+                overwrites=overwrites,
+                topic=f"Ticket von {interaction.user} (ID: {interaction.user.id}) | Typ: {cat_info['label']}"
             )
 
-        # In DB speichern
-        await self.db.create_ticket(
-            channel_id=ticket_channel.id,
-            guild_id=guild.id,
-            user_id=interaction.user.id,
-            ticket_type=self.ticket_type,
-            reason=reason_summary
-        )
+            # Begründung zusammenfassen
+            reason_summary = ""
+            if self.ticket_type == "support":
+                reason_summary = f"**Thema:** {self.thema.value}\n**Begründung:**\n{self.begruendung.value}"
+            elif self.ticket_type in ["team", "bauteam", "eventteam"]:
+                reason_summary = (
+                    f"**Alter & IC:** {self.personalien.value}\n\n"
+                    f"**Erfahrungen:**\n{self.erfahrung.value}\n\n"
+                    f"**Motivation:**\n{self.motivation.value}"
+                )
+            elif self.ticket_type == "skin":
+                link_val = self.skin_link.value.strip() if self.skin_link.value else "*Kein Link (wird im Kanal hochgeladen)*"
+                reason_summary = (
+                    f"👤 **IC-Name & Rang:** {self.skin_ic.value}\n"
+                    f"🛡️ **Einheit:** {self.skin_einheit.value}\n"
+                    f"🪖 **Klon-Art / Rüstung:** {self.skin_klonart.value}\n"
+                    f"🔗 **Textur- / Bild-Link:** {link_val}\n\n"
+                    f"🎨 **Besonderheiten & Farbakzente:**\n{self.skin_details.value}"
+                )
 
-        # Begrüßungs-Embed im Ticket
-        embed = discord.Embed(
-            title=f"{cat_info['emoji']} {cat_info['label']}",
-            description=(
-                f"Willkommen {interaction.user.mention} in deinem Ticket!\n"
-                f"Ein zuständiges Teammitglied wird sich in Kürze um dein Anliegen kümmern.\n\n"
-                f"### 📋 Eingereichte Angaben & Begründung:\n{reason_summary}"
-            ),
-            color=COLOR_PRIMARY,
-            timestamp=datetime.now()
-        )
-        embed.set_footer(text=f"ROA Support • {DEV_FOOTER}")
+            # In DB speichern
+            await self.db.create_ticket(
+                channel_id=ticket_channel.id,
+                guild_id=guild.id,
+                user_id=interaction.user.id,
+                ticket_type=self.ticket_type,
+                reason=reason_summary
+            )
 
-        view = TicketControlView(self.bot, self.db)
-        ping_content = f"{interaction.user.mention} {assigned_role.mention if assigned_role else ''}".strip()
-        control_msg = await ticket_channel.send(content=ping_content, embed=embed, view=view)
-        await control_msg.pin()
-
-        # Spezielle Anweisung & Vorlage für Custom Skins
-        if self.ticket_type == "skin":
-            skin_embed = discord.Embed(
-                title="🎨 Custom Skin – Vorlage & Datei-Upload",
+            # Begrüßungs-Embed im Ticket
+            embed = discord.Embed(
+                title=f"{cat_info['emoji']} {cat_info['label']}",
                 description=(
-                    "📸 **Datei- & Bild-Upload:**\n"
-                    "Bitte lade hier im Kanal deine Texturdateien (`.png`, `.vmt`, `.vtf`), "
-                    "deine Referenzbilder oder Screenshots **direkt als Dateianhang** hoch!\n\n"
-                    "📥 **Offizielle Skin-Vorlage:**\n"
-                    "Nutze gerne unsere Skin-Vorlage als Basis für deinen Entwurf. "
-                    "Das Custom-Skin-Team wird sich in Kürze mit dir abstimmen."
+                    f"Willkommen {interaction.user.mention} in deinem Ticket!\n"
+                    f"Ein zuständiges Teammitglied wird sich in Kürze um dein Anliegen kümmern.\n\n"
+                    f"### 📋 Eingereichte Angaben & Begründung:\n{reason_summary}"
                 ),
-                color=COLOR_PRIMARY
+                color=COLOR_PRIMARY,
+                timestamp=datetime.now()
             )
-            skin_embed.set_footer(text=f"ROA Skin-Department • {DEV_FOOTER}")
+            embed.set_footer(text=f"ROA Support • {DEV_FOOTER}")
 
-            template_url = cfg.get("skin_template_url")
-            local_template_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skin_template.png")
+            view = TicketControlView(self.bot, self.db)
+            ping_content = f"{interaction.user.mention} {assigned_role.mention if assigned_role else ''}".strip()
+            control_msg = await ticket_channel.send(content=ping_content, embed=embed, view=view)
+            try:
+                await control_msg.pin()
+            except Exception:
+                pass
 
-            if os.path.exists(local_template_path):
-                template_file = discord.File(local_template_path, filename="skin_template.png")
-                skin_embed.set_image(url="attachment://skin_template.png")
-                await ticket_channel.send(embed=skin_embed, file=template_file)
-            elif template_url:
-                skin_embed.set_image(url=template_url)
-                await ticket_channel.send(embed=skin_embed)
+            # Spezielle Anweisung & Vorlage für Custom Skins
+            if self.ticket_type == "skin":
+                skin_embed = discord.Embed(
+                    title="🎨 Custom Skin – Vorlage & Datei-Upload",
+                    description=(
+                        "📸 **Datei- & Bild-Upload:**\n"
+                        "Bitte lade hier im Kanal deine Texturdateien (`.png`, `.vmt`, `.vtf`), "
+                        "deine Referenzbilder oder Screenshots **direkt als Dateianhang** hoch!\n\n"
+                        "📥 **Offizielle Skin-Vorlage:**\n"
+                        "Nutze gerne unsere Skin-Vorlage als Basis für deinen Entwurf. "
+                        "Das Custom-Skin-Team wird sich in Kürze mit dir abstimmen."
+                    ),
+                    color=COLOR_PRIMARY
+                )
+                skin_embed.set_footer(text=f"ROA Skin-Department • {DEV_FOOTER}")
+
+                template_url = cfg.get("skin_template_url")
+                local_template_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skin_template.png")
+
+                if os.path.exists(local_template_path):
+                    template_file = discord.File(local_template_path, filename="skin_template.png")
+                    skin_embed.set_image(url="attachment://skin_template.png")
+                    await ticket_channel.send(embed=skin_embed, file=template_file)
+                elif template_url:
+                    skin_embed.set_image(url=template_url)
+                    await ticket_channel.send(embed=skin_embed)
+                else:
+                    await ticket_channel.send(embed=skin_embed)
+
+            await interaction.followup.send(
+                f"✅ Dein Ticket wurde erfolgreich erstellt: {ticket_channel.mention}",
+                ephemeral=True
+            )
+            logger.info(f"Ticket erfolgreich erstellt: {ticket_channel.name} ({ticket_channel.id}) für {interaction.user}")
+
+        except Exception as e:
+            logger.error(f"Fehler bei Ticket-Erstellung: {e}", exc_info=True)
+            try:
+                if not interaction.response.is_done():
+                    await interaction.response.send_message(f"❌ Fehler beim Erstellen des Tickets: {e}", ephemeral=True)
+                else:
+                    await interaction.followup.send(f"❌ Fehler beim Erstellen des Tickets: {e}", ephemeral=True)
+            except Exception:
+                pass
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        logger.error(f"Unbehandelte Ausnahme im Ticket-Modal ({self.ticket_type}): {error}", exc_info=True)
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.send_message(f"❌ Fehler: {error}", ephemeral=True)
             else:
-                await ticket_channel.send(embed=skin_embed)
-
-        await interaction.followup.send(
-            f"✅ Dein Ticket wurde erfolgreich erstellt: {ticket_channel.mention}",
-            ephemeral=True
-        )
+                await interaction.followup.send(f"❌ Fehler: {error}", ephemeral=True)
+        except Exception:
+            pass
 
 
 # ==========================================
