@@ -2,7 +2,7 @@
 
 [![Entwickler](https://img.shields.io/badge/Programmiert%20von-Imperator%20Keksi-blue?style=for-the-badge)](https://guns.lol/imperatorkeksi)
 [![Website](https://img.shields.io/badge/Website-guns.lol%2Fimperatorkeksi-black?style=for-the-badge&logo=link)](https://guns.lol/imperatorkeksi)
-[![Discord ID](https://img.shields.io/badge/Discord%20ID-660922908427812885-purple?style=for-the-badge)](https://discord.com)
+[![Discord](https://img.shields.io/badge/Discord-@imperatorkeksi-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/users/660922908427812885)
 [![Server](https://img.shields.io/badge/Server-Republic%20of%20Aurek%20Community-orange?style=for-the-badge)](https://discord.gg/akJ2qWy65)
 [![GitHub](https://img.shields.io/badge/Repository-ImperatorKeksi%2Froa--community--bot-green?style=for-the-badge)](https://github.com/ImperatorKeksi/roa-community-bot)
 [![Lizenz](https://img.shields.io/badge/Lizenz-MIT-yellow?style=for-the-badge)](LICENSE)
@@ -128,7 +128,7 @@ pm2 save
 ## 👤 Entwickler & Kontakt
 
 * **Entwickler:** Imperator Keksi (Nico)
-* **Discord:** `<@660922908427812885>`
+* **Discord:** [`@imperatorkeksi`](https://discord.com/users/660922908427812885) (User-ID: `660922908427812885`)
 * **Webseite:** [guns.lol/imperatorkeksi](https://guns.lol/imperatorkeksi)
 * **Projekt-Lizenz:** MIT License
 
