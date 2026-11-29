@@ -192,6 +192,17 @@ class Database:
                 )
             """)
 
+            # 6b. Custom Skin Ticket Konfiguration
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS ticket_skin_config (
+                    channel_id INTEGER PRIMARY KEY,
+                    model TEXT,
+                    attachments TEXT,
+                    delivered INTEGER DEFAULT 0,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
             await db.commit()
             logger.info("Datenbank erfolgreich initialisiert (%s)", self.db_path)
 
@@ -409,7 +420,31 @@ class Database:
     async def delete_ticket(self, channel_id: int):
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute("DELETE FROM tickets WHERE channel_id = ?", (channel_id,))
+            await db.execute("DELETE FROM ticket_skin_config WHERE channel_id = ?", (channel_id,))
             await db.commit()
+
+    # ==========================
+    # TICKET SKIN CONFIG
+    # ==========================
+    async def set_skin_config(self, channel_id: int, model: Optional[str] = None, attachments: Optional[str] = None, delivered: Optional[int] = None):
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                INSERT INTO ticket_skin_config (channel_id, model, attachments, delivered)
+                VALUES (?, ?, ?, COALESCE(?, 0))
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    model = COALESCE(?, model),
+                    attachments = COALESCE(?, attachments),
+                    delivered = COALESCE(?, delivered),
+                    updated_at = CURRENT_TIMESTAMP
+            """, (channel_id, model, attachments, delivered, model, attachments, delivered))
+            await db.commit()
+
+    async def get_skin_config(self, channel_id: int) -> Dict[str, Any]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("SELECT * FROM ticket_skin_config WHERE channel_id = ?", (channel_id,))
+            row = await cursor.fetchone()
+            return dict(row) if row else {}
 
     # ==========================
     # TEMP VOICE CHANNELS

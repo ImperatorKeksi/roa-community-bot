@@ -39,13 +39,14 @@ from database.db import Database
 logger = logging.getLogger("roa.tickets")
 
 
-def build_html_transcript(channel: discord.TextChannel, messages: list, ticket_data: dict, closer: discord.Member, close_reason: str) -> str:
+def build_html_transcript(channel: discord.TextChannel, messages: list, ticket_data: dict, closer: discord.Member, close_reason: str, claimed_by_id: Optional[int] = None) -> str:
     """Erstellt ein professionelles, responsives HTML-Transkript im Discord Dark Theme"""
     creator_id = ticket_data.get("user_id", 0)
     ticket_type = ticket_data.get("ticket_type", "Standard")
     created_at = ticket_data.get("created_at", "Unbekannt")
     export_time = datetime.now().strftime("%d.%m.%Y um %H:%M:%S Uhr")
     msg_count = len(messages)
+    claimed_str = f"&lt;@{claimed_by_id}&gt;" if claimed_by_id else (f"&lt;@{USER_ID_ALDARKVIKEX}&gt;" if ticket_type == "skin" else "Nicht zugewiesen")
 
     msg_cards = []
     for m in messages:
@@ -156,7 +157,7 @@ def build_html_transcript(channel: discord.TextChannel, messages: list, ticket_d
         }}
         .meta-grid {{
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
             gap: 12px;
         }}
         .meta-item {{
@@ -256,6 +257,10 @@ def build_html_transcript(channel: discord.TextChannel, messages: list, ticket_d
                 <div class="meta-item">
                     <div class="meta-label">Ticket Ersteller</div>
                     <div class="meta-value">&lt;@{creator_id}&gt;</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Bearbeiter (Claim)</div>
+                    <div class="meta-value">{claimed_str}</div>
                 </div>
                 <div class="meta-item">
                     <div class="meta-label">Geschlossen von</div>
@@ -459,13 +464,10 @@ class BaseTicketModal(ui.Modal):
                         roles_to_ping.append(ur)
 
             elif self.ticket_type == "skin":
-                # User: "Und bei den Skins bitte den User-Ping, der kümmert sich drum. @aldarkvikex"
+                # User Vorgabe: Teamleitung wird NICHT gepingt! Nur Ticket-Ersteller und @AlDarkVikex
                 aldarkvikex = guild.get_member(USER_ID_ALDARKVIKEX)
                 if aldarkvikex:
                     members_to_ping.append(aldarkvikex)
-                r_id = cfg.get("ticket_role_skin") or ROLE_ID_TEAM_LEITUNG
-                r = guild.get_role(r_id)
-                if r and r not in roles_to_ping: roles_to_ping.append(r)
 
             # Bot Member ermitteln
             me = guild.me or guild.get_member(self.bot.user.id)
@@ -586,7 +588,7 @@ class BaseTicketModal(ui.Modal):
                     color=COLOR_PRIMARY
                 )
                 config_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
-                step_view = SkinStepConfiguratorView(unit_name=self.skin_unit.value)
+                step_view = SkinStepConfiguratorView(db=self.db, unit_name=self.skin_unit.value)
                 await ticket_channel.send(embed=config_embed, view=step_view)
 
             await interaction.followup.send(
@@ -679,8 +681,181 @@ class AddUserModal(ui.Modal, title="User zum Ticket hinzufügen"):
 
 
 # ==========================================
-# 3. MODAL: TICKET SCHLIESSEN (PFLICHTBEGRÜNDUNG & HTML-TRANSKRIPT)
+# 3. TICKET SCHLIESSEN & BESTÄTIGUNGS-LOGIK
 # ==========================================
+async def execute_ticket_close(
+    bot: commands.Bot,
+    db: Database,
+    channel: discord.TextChannel,
+    closer: discord.Member,
+    close_reason: str,
+    ticket_creator_id: int
+):
+    ticket_data = await db.get_ticket(channel.id) or {}
+    guild = channel.guild
+
+    # 1. HTML-Transkript erstellen
+    raw_messages = []
+    async for m in channel.history(limit=1000, oldest_first=True):
+        raw_messages.append(m)
+
+    claimed_by_id = ticket_data.get("claimed_by_id")
+    ticket_type = ticket_data.get("ticket_type", "support")
+
+    # Echter Bearbeiter für Bewertung & Archiv
+    if claimed_by_id:
+        effective_staff_id = claimed_by_id
+    elif ticket_type == "skin":
+        effective_staff_id = USER_ID_ALDARKVIKEX
+    elif closer.id != ticket_creator_id:
+        effective_staff_id = closer.id
+    else:
+        effective_staff_id = None
+
+    html_str = build_html_transcript(channel, raw_messages, ticket_data, closer, close_reason, claimed_by_id=claimed_by_id)
+    transcript_file = discord.File(io.BytesIO(html_str.encode("utf-8")), filename=f"transcript-{channel.name}.html")
+
+    # 2. Bewertung an den Ersteller senden
+    creator = guild.get_member(ticket_creator_id)
+    if creator and not creator.bot:
+        try:
+            rating_embed = discord.Embed(
+                title="⭐ Bewerte deinen Support bei Republic of Aurek",
+                description=(
+                    f"Dein Ticket `{channel.name}` wurde soeben von {closer.mention} geschlossen.\n\n"
+                    f"**Schließungsgrund:**\n`{close_reason}`\n\n"
+                    f"Bitte nimm dir kurz Zeit und bewerte unseren Support auf einer Skala von **1 bis 10 Sternen**."
+                ),
+                color=COLOR_PRIMARY
+            )
+            rating_view = TicketRatingView(bot, db, channel.name, effective_staff_id, close_reason, guild.id)
+            await creator.send(embed=rating_embed, view=rating_view)
+        except Exception as e:
+            logger.warning(f"Konnte Bewertungs-DM nicht an {creator} senden: {e}")
+
+    cfg = await db.get_settings(guild.id)
+    now_ts = int(datetime.now().timestamp())
+
+    # 3. HTML-Transkript in den Transkripte & Bewertungs-Kanal senden
+    ratings_channel_id = cfg.get("ticket_ratings_channel_id")
+    if ratings_channel_id:
+        r_chan = guild.get_channel(ratings_channel_id)
+        if r_chan:
+            t_embed = discord.Embed(
+                title=f"📑 HTML-Transkript archiviert: #{channel.name}",
+                description=(
+                    f"Das vollständige Chat-Protokoll wurde als interaktive HTML-Datei gesichert.\n"
+                    f"Lade die Datei herunter und öffne sie im Browser, um den Chatverlauf 1:1 einzusehen."
+                ),
+                color=COLOR_PRIMARY,
+                timestamp=datetime.now()
+            )
+            t_embed.add_field(name="Ersteller", value=f"<@{ticket_creator_id}>", inline=True)
+            t_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
+            t_embed.add_field(name="Bearbeiter", value=f"<@{effective_staff_id}>" if effective_staff_id else "*Kein Bearbeiter*", inline=True)
+            t_embed.add_field(name="Nachrichten", value=f"{len(raw_messages)} Protokolle", inline=True)
+            t_embed.add_field(name="⏰ Zeitpunkt", value=f"<t:{now_ts}:F> (<t:{now_ts}:R>)", inline=True)
+            t_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
+            t_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
+            try:
+                await r_chan.send(embed=t_embed, file=transcript_file)
+            except Exception as e:
+                logger.error(f"Fehler beim Senden des HTML-Transkripts: {e}")
+
+    # 4. Schließungs-Log in den Ticket-Logs Kanal senden
+    log_channel_id = cfg.get("ticket_logs_channel_id")
+    if log_channel_id:
+        log_chan = guild.get_channel(log_channel_id)
+        if log_chan:
+            log_embed = discord.Embed(
+                title=f"🔒 Ticket geschlossen: #{channel.name}",
+                color=COLOR_WARNING,
+                timestamp=datetime.now()
+            )
+            log_embed.add_field(name="Ersteller", value=f"<@{ticket_creator_id}>", inline=True)
+            log_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
+            log_embed.add_field(name="Bearbeiter", value=f"<@{effective_staff_id}>" if effective_staff_id else "*Kein Bearbeiter*", inline=True)
+            log_embed.add_field(name="Ticket-Typ", value=f"`{ticket_type}`", inline=True)
+            log_embed.add_field(name="⏰ Zeitpunkt", value=f"<t:{now_ts}:F> (<t:{now_ts}:R>)", inline=True)
+            log_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
+            log_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
+            try:
+                await log_chan.send(embed=log_embed)
+            except Exception as e:
+                logger.error(f"Fehler beim Senden des Ticket-Logs: {e}")
+
+    # 5. In DB löschen und Channel löschen
+    await db.delete_ticket(channel.id)
+    await asyncio.sleep(1)
+    try:
+        await channel.delete(reason=f"Ticket geschlossen von {closer}: {close_reason}")
+    except Exception:
+        pass
+
+
+class TicketCloseConfirmView(ui.View):
+    def __init__(self, bot: commands.Bot, db: Database, creator_id: int, close_reason: str, requested_by: discord.Member):
+        super().__init__(timeout=86400)
+        self.bot = bot
+        self.db = db
+        self.creator_id = creator_id
+        self.close_reason = close_reason
+        self.requested_by = requested_by
+
+    async def _is_staff(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.guild_permissions.administrator or interaction.user.guild_permissions.manage_channels:
+            return True
+        if interaction.user.id == USER_ID_ALDARKVIKEX:
+            return True
+        cfg = await self.db.get_settings(interaction.guild_id)
+        role_keys = ["ticket_support_role_id", "ticket_role_support", "ticket_role_team",
+                     "ticket_role_bauteam", "ticket_role_eventteam", "ticket_role_skin"]
+        user_role_ids = {r.id for r in interaction.user.roles}
+        for k in role_keys:
+            r_id = cfg.get(k)
+            if r_id and r_id in user_role_ids:
+                return True
+        ticket = await self.db.get_ticket(interaction.channel_id)
+        if ticket and ticket.get("claimed_by_id") == interaction.user.id:
+            return True
+        return False
+
+    @ui.button(label="Schließung bestätigen", style=discord.ButtonStyle.success, emoji="✅", custom_id="btn_confirm_close")
+    async def btn_confirm(self, interaction: discord.Interaction, button: ui.Button):
+        if not await self._is_staff(interaction):
+            await interaction.response.send_message(
+                "❌ Nur ein autorisiertes Teammitglied oder der zuständige Bearbeiter kann diese Schließung bestätigen!",
+                ephemeral=True
+            )
+            return
+
+        button.disabled = True
+        await interaction.response.send_message(f"✅ Schließung durch {interaction.user.mention} bestätigt. Ticket wird archiviert...")
+        await execute_ticket_close(
+            self.bot,
+            self.db,
+            interaction.channel,
+            closer=interaction.user,
+            close_reason=self.close_reason,
+            ticket_creator_id=self.creator_id
+        )
+
+    @ui.button(label="Ablehnen & Offen halten", style=discord.ButtonStyle.danger, emoji="❌", custom_id="btn_cancel_close")
+    async def btn_cancel(self, interaction: discord.Interaction, button: ui.Button):
+        if not await self._is_staff(interaction) and interaction.user.id != self.creator_id:
+            await interaction.response.send_message("❌ Nur das Team oder der Ticket-Ersteller können die Anfrage ablehnen.", ephemeral=True)
+            return
+
+        for child in self.children:
+            child.disabled = True
+        try:
+            await interaction.message.edit(view=self)
+        except Exception:
+            pass
+
+        await interaction.response.send_message(f"❌ Die Schließung wurde von {interaction.user.mention} abgelehnt. Das Ticket bleibt geöffnet!")
+
+
 class CloseReasonModal(ui.Modal, title="Ticket schließen – Begründung"):
     reason = ui.TextInput(
         label="Schließungsgrund / Lösung",
@@ -690,102 +865,44 @@ class CloseReasonModal(ui.Modal, title="Ticket schließen – Begründung"):
         required=True
     )
 
-    def __init__(self, bot: commands.Bot, db: Database, ticket_creator_id: int):
+    def __init__(self, bot: commands.Bot, db: Database, ticket_creator_id: int, is_user_request: bool = False):
         super().__init__()
         self.bot = bot
         self.db = db
         self.ticket_creator_id = ticket_creator_id
+        self.is_user_request = is_user_request
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer()
-        channel = interaction.channel
-        guild = interaction.guild
-        closer = interaction.user
         close_reason = self.reason.value
+        channel = interaction.channel
 
-        ticket_data = await self.db.get_ticket(channel.id)
-        if not ticket_data:
-            await interaction.followup.send("❌ Ticket-Daten nicht in der Datenbank gefunden.", ephemeral=True)
-            return
-
-        # 1. HTML-Transkript erstellen
-        raw_messages = []
-        async for m in channel.history(limit=1000, oldest_first=True):
-            raw_messages.append(m)
-
-        html_str = build_html_transcript(channel, raw_messages, ticket_data, closer, close_reason)
-        transcript_file = discord.File(io.BytesIO(html_str.encode("utf-8")), filename=f"transcript-{channel.name}.html")
-
-        # 2. Bewertung an den Ersteller senden
-        creator = guild.get_member(self.ticket_creator_id)
-        if creator and not creator.bot:
-            try:
-                rating_embed = discord.Embed(
-                    title="⭐ Bewerte deinen Support bei Republic of Aurek",
-                    description=(
-                        f"Dein Ticket `{channel.name}` wurde soeben von {closer.mention} geschlossen.\n\n"
-                        f"**Schließungsgrund:**\n`{close_reason}`\n\n"
-                        f"Bitte nimm dir kurz Zeit und bewerte unseren Support auf einer Skala von **1 bis 10 Sternen**."
-                    ),
-                    color=COLOR_PRIMARY
-                )
-                rating_view = TicketRatingView(self.bot, self.db, channel.name, closer.id, close_reason, guild.id)
-                await creator.send(embed=rating_embed, view=rating_view)
-            except Exception as e:
-                logger.warning(f"Konnte Bewertungs-DM nicht an {creator} senden: {e}")
-
-        cfg = await self.db.get_settings(guild.id)
-
-        # 3. HTML-Transkript in den Transkripte & Bewertungs-Kanal senden
-        ratings_channel_id = cfg.get("ticket_ratings_channel_id")
-        if ratings_channel_id:
-            r_chan = guild.get_channel(ratings_channel_id)
-            if r_chan:
-                t_embed = discord.Embed(
-                    title=f"📑 HTML-Transkript archiviert: #{channel.name}",
-                    description=(
-                        f"Das vollständige Chat-Protokoll wurde als interaktive HTML-Datei gesichert.\n"
-                        f"Lade die Datei herunter und öffne sie im Browser, um den Chatverlauf 1:1 einzusehen."
-                    ),
-                    color=COLOR_PRIMARY,
-                    timestamp=datetime.now()
-                )
-                t_embed.add_field(name="Ersteller", value=f"<@{self.ticket_creator_id}>", inline=True)
-                t_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
-                t_embed.add_field(name="Nachrichten", value=f"{len(raw_messages)} Nachrichten", inline=True)
-                t_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
-                t_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
-                try:
-                    await r_chan.send(embed=t_embed, file=transcript_file)
-                except Exception as e:
-                    logger.error(f"Fehler beim Senden des HTML-Transkripts: {e}")
-
-        # 4. Schließungs-Log in den Ticket-Logs Kanal senden
-        log_channel_id = cfg.get("ticket_logs_channel_id")
-        if log_channel_id:
-            log_chan = guild.get_channel(log_channel_id)
-            if log_chan:
-                log_embed = discord.Embed(
-                    title=f"🔒 Ticket geschlossen: #{channel.name}",
-                    color=COLOR_WARNING,
-                    timestamp=datetime.now()
-                )
-                log_embed.add_field(name="Ersteller", value=f"<@{self.ticket_creator_id}>", inline=True)
-                log_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
-                log_embed.add_field(name="Ticket-Typ", value=f"`{ticket_data.get('ticket_type', 'Unbekannt')}`", inline=True)
-                if ticket_data.get("claimed_by_id"):
-                    log_embed.add_field(name="Bearbeitet von", value=f"<@{ticket_data['claimed_by_id']}>", inline=True)
-                log_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
-                log_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
-                try:
-                    await log_chan.send(embed=log_embed)
-                except Exception as e:
-                    logger.error(f"Fehler beim Senden des Ticket-Logs: {e}")
-
-        # 5. In DB löschen und Channel löschen
-        await self.db.delete_ticket(channel.id)
-        await interaction.followup.send("🔒 Ticket wird geschlossen und archiviert...")
-        await channel.delete(reason=f"Ticket geschlossen von {closer}: {close_reason}")
+        if self.is_user_request:
+            await interaction.response.defer(ephemeral=True)
+            embed = discord.Embed(
+                title="⚠️ Schließungs-Anfrage eingereicht",
+                description=(
+                    f"{interaction.user.mention} (Ticket-Ersteller) möchte dieses Ticket schließen.\n\n"
+                    f"**Angegebener Grund:**\n`{close_reason}`\n\n"
+                    f"👉 **Ein Teammitglied / Bearbeiter muss die Schließung bestätigen**, um das Ticket zu archivieren."
+                ),
+                color=COLOR_WARNING,
+                timestamp=datetime.now()
+            )
+            embed.set_footer(text=f"Ticket-Verwaltung • {DEV_FOOTER}")
+            view = TicketCloseConfirmView(self.bot, self.db, self.ticket_creator_id, close_reason, interaction.user)
+            await channel.send(embed=embed, view=view)
+            await interaction.followup.send("✅ Deine Schließungs-Anfrage wurde eingereicht. Ein Teammitglied muss sie kurz bestätigen.", ephemeral=True)
+        else:
+            await interaction.response.defer()
+            await interaction.followup.send("🔒 Ticket wird geschlossen und archiviert...")
+            await execute_ticket_close(
+                self.bot,
+                self.db,
+                channel,
+                closer=interaction.user,
+                close_reason=close_reason,
+                ticket_creator_id=self.ticket_creator_id
+            )
 
 
 # ==========================================
@@ -946,7 +1063,10 @@ class TicketControlView(ui.View):
     async def close_ticket(self, interaction: discord.Interaction, button: ui.Button):
         ticket = await self.db.get_ticket(interaction.channel_id)
         creator_id = ticket["user_id"] if ticket else interaction.user.id
-        modal = CloseReasonModal(self.bot, self.db, creator_id)
+        is_staff = await self._is_staff_or_admin(interaction)
+
+        is_user_request = (interaction.user.id == creator_id and not is_staff)
+        modal = CloseReasonModal(self.bot, self.db, creator_id, is_user_request=is_user_request)
         await interaction.response.send_modal(modal)
 
 
@@ -954,7 +1074,7 @@ class TicketControlView(ui.View):
 # 5. VIEW: 1-10 STERNE BEWERTUNG
 # ==========================================
 class TicketRatingView(ui.View):
-    def __init__(self, bot: commands.Bot, db: Database, ticket_name: str, staff_id: int, close_reason: str, guild_id: int):
+    def __init__(self, bot: commands.Bot, db: Database, ticket_name: str, staff_id: Optional[int], close_reason: str, guild_id: int):
         super().__init__(timeout=86400)
         self.bot = bot
         self.db = db
@@ -988,7 +1108,7 @@ class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
         max_length=500
     )
 
-    def __init__(self, bot: commands.Bot, db: Database, ticket_name: str, staff_id: int, close_reason: str, guild_id: int, stars: int):
+    def __init__(self, bot: commands.Bot, db: Database, ticket_name: str, staff_id: Optional[int], close_reason: str, guild_id: int, stars: int):
         super().__init__()
         self.bot = bot
         self.db = db
@@ -1010,6 +1130,7 @@ class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
         
         star_str = "⭐" * self.stars + "☆" * (10 - self.stars)
         user_fb = self.feedback.value or "*Kein Kommentar abgegeben*"
+        now_ts = int(datetime.now().timestamp())
 
         if ratings_channel_id:
             chan = guild.get_channel(ratings_channel_id)
@@ -1021,8 +1142,10 @@ class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
                 )
                 embed.add_field(name="Ticket", value=f"`#{self.ticket_name}`", inline=True)
                 embed.add_field(name="User", value=interaction.user.mention, inline=True)
-                embed.add_field(name="Bearbeiter", value=f"<@{self.staff_id}>", inline=True)
-                embed.add_field(name="Wertung", value=f"**{self.stars}/10**\n`{star_str}`", inline=False)
+                staff_str = f"<@{self.staff_id}>" if self.staff_id else "*Kein Bearbeiter zugewiesen*"
+                embed.add_field(name="Bearbeiter", value=staff_str, inline=True)
+                embed.add_field(name="Wertung", value=f"**{self.stars}/10**\n`{star_str}`", inline=True)
+                embed.add_field(name="⏰ Zeitpunkt", value=f"<t:{now_ts}:F> (<t:{now_ts}:R>)", inline=True)
                 embed.add_field(name="Kunden-Feedback", value=f"💬 {user_fb}", inline=False)
                 embed.set_footer(text=f"ROA Feedback-System • {DEV_FOOTER}")
                 try:
@@ -1048,62 +1171,58 @@ class SkinModelSelect(ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         view: SkinStepConfiguratorView = self.view
-        view.selected_model = self.values[0]
+        await view.db.set_skin_config(interaction.channel_id, model=self.values[0])
         await view.check_and_deliver(interaction)
 
 
 class SkinAttachmentsSelect(ui.Select):
     def __init__(self):
         options = [
-            discord.SelectOption(label="Pauldron (Schulterpanzer)", value="Pauldron", emoji="🛡️"),
-            discord.SelectOption(label="Kama (Klon-Rock)", value="Kama", emoji="🥋"),
-            discord.SelectOption(label="Visor (Helmschirm)", value="Visor", emoji="🕶️"),
-            discord.SelectOption(label="Macrobinoculars (Makrofernglas)", value="Macrobinoculars", emoji="🔭"),
-            discord.SelectOption(label="Rangefinder / Antenne", value="Rangefinder", emoji="📡"),
-            discord.SelectOption(label="Chest-Plate (Zusatz-Brustpanzer)", value="Chest-Plate", emoji="🦺"),
-            discord.SelectOption(label="Pouches (Munitionstaschen)", value="Pouches", emoji="🎒"),
-            discord.SelectOption(label="Holster & Pistolentaschen", value="Holster", emoji="🔫"),
-            discord.SelectOption(label="Keine Attachments (Clean)", value="Keine", emoji="⚪"),
+            discord.SelectOption(label="Ja – Mit Attachments", value="Ja", emoji="✅", description="Zusätzliche Rüstungs-Attachments wie Pauldron, Kama, Visor etc."),
+            discord.SelectOption(label="Nein – Ohne Attachments", value="Nein", emoji="❌", description="Reine Rüstung ohne zusätzliche Attachments (Clean)"),
         ]
-        super().__init__(placeholder="2️⃣ Welche Attachments möchtest du dazu?", options=options, min_values=1, max_values=6, custom_id="step_skin_attach", row=1)
+        super().__init__(placeholder="2️⃣ Attachments gewünscht? (Ja / Nein)", options=options, min_values=1, max_values=1, custom_id="step_skin_attach", row=1)
 
     async def callback(self, interaction: discord.Interaction):
         view: SkinStepConfiguratorView = self.view
-        view.selected_attachments = self.values
+        await view.db.set_skin_config(interaction.channel_id, attachments=self.values[0])
         await view.check_and_deliver(interaction)
 
 
 class SkinStepConfiguratorView(ui.View):
-    def __init__(self, unit_name: str = ""):
+    def __init__(self, db: Database, unit_name: str = ""):
         super().__init__(timeout=None)
+        self.db = db
         self.unit_name = unit_name
-        self.selected_model = None
-        self.selected_attachments = None
 
         self.add_item(SkinModelSelect())
         self.add_item(SkinAttachmentsSelect())
 
     async def check_and_deliver(self, interaction: discord.Interaction):
-        if not self.selected_model or not self.selected_attachments:
-            if self.selected_model and not self.selected_attachments:
+        cfg = await self.db.get_skin_config(interaction.channel_id)
+        selected_model = cfg.get("model")
+        selected_attachments = cfg.get("attachments")
+
+        if not selected_model or not selected_attachments:
+            if selected_model and not selected_attachments:
                 await interaction.response.send_message(
-                    f"🪖 **Rüstungsmodell ausgewählt:** `{self.selected_model}`\n👉 Wähle bitte jetzt noch deine gewünschten Attachments im Menü!",
+                    f"🪖 **Rüstungsmodell ausgewählt:** `{selected_model}`\n👉 Wähle bitte jetzt noch bei **Attachments**: **Ja** oder **Nein**!",
                     ephemeral=True
                 )
-            elif self.selected_attachments and not self.selected_model:
-                att_str = ", ".join(self.selected_attachments)
+            elif selected_attachments and not selected_model:
+                att_label = "Mit Attachments (Ja)" if selected_attachments == "Ja" else "Ohne Attachments (Nein)"
                 await interaction.response.send_message(
-                    f"🎒 **Attachments ausgewählt:** `{att_str}`\n👉 Wähle bitte jetzt noch dein Rüstungsmodell im Menü!",
+                    f"🦺 **Attachments:** `{att_label}`\n👉 Wähle bitte jetzt noch dein **Rüstungsmodell** oben aus!",
                     ephemeral=True
                 )
             return
 
-        att_str = ", ".join(self.selected_attachments)
+        att_label = "Mit Attachments (Ja)" if selected_attachments == "Ja" else "Ohne Attachments (Nein / Clean)"
         await interaction.response.send_message(
-            f"✅ **Konfiguration ausgewählt:**\n"
-            f"• **Modell:** `{self.selected_model}`\n"
-            f"• **Attachments:** `{att_str}`\n\n"
-            f"Die passenden Vorlagen und Farbtabellen werden sofort geladen...",
+            f"✅ **Konfiguration gespeichert:**\n"
+            f"• **Modell:** `{selected_model}`\n"
+            f"• **Attachments:** `{att_label}`\n\n"
+            f"📥 Vorlagen und Farbtabellen werden sofort in den Chat geladen...",
             ephemeral=False
         )
 
@@ -1116,12 +1235,12 @@ class SkinStepConfiguratorView(ui.View):
             "ARF Rüstung": "template_arf.jpg",
             "Piloten Rüstung": "template_pilot.jpg"
         }
-        mf = model_file_map.get(self.selected_model, "template_phase2.jpg")
+        mf = model_file_map.get(selected_model, "template_phase2.jpg")
         mf_path = os.path.join(skins_dir, mf)
         if os.path.exists(mf_path):
             files_to_send.append(discord.File(mf_path, filename=mf))
 
-        if "Keine" not in self.selected_attachments:
+        if selected_attachments == "Ja":
             att_path = os.path.join(skins_dir, "template_attachments.jpg")
             if os.path.exists(att_path):
                 files_to_send.append(discord.File(att_path, filename="template_attachments.jpg"))
@@ -1135,7 +1254,7 @@ class SkinStepConfiguratorView(ui.View):
         deliver_embed = discord.Embed(
             title="🎨 Deine Vorlagen & Einheiten-Farbtabellen",
             description=(
-                f"Hier sind deine offiziellen Vorlagen für **{self.selected_model}** mit **{att_str}**!\n\n"
+                f"Hier sind deine offiziellen Vorlagen für **{selected_model}** ({att_label})!\n\n"
                 f"📌 **Wichtige Vorgabe:**\n"
                 f"> *Verwende bitte die offiziellen Farben {unit_hint}, "
                 f"damit man im RP sofort deine Zugehörigkeit erkennt!*\n\n"
@@ -1149,7 +1268,7 @@ class SkinStepConfiguratorView(ui.View):
         )
         deliver_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
 
-        await interaction.channel.send(embed=deliver_embed, files=files_to_send)
+        await interaction.channel.send(content=f"<@{USER_ID_ALDARKVIKEX}>", embed=deliver_embed, files=files_to_send)
 
 
 # ==========================================
@@ -1252,7 +1371,7 @@ class Tickets(commands.Cog):
         self.bot.add_view(TicketLauncherView(self.bot, self.db))
         self.bot.add_view(TicketControlView(self.bot, self.db))
         self.bot.add_view(SkinGalleryView())
-        self.bot.add_view(SkinStepConfiguratorView())
+        self.bot.add_view(SkinStepConfiguratorView(self.db))
 
     skin_group = app_commands.Group(name="skin", description="Custom Skin Vorlagen und Einheitenfarben")
 
