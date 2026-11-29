@@ -1,0 +1,569 @@
+"""
+=============================================================================
+PROJEKT:        Republic of Aurek Community (ROA) Discord Bot
+DATEI:          cogs/tickets.py
+BESCHREIBUNG:   Enterprise-Ticket- & Bewerbungssystem für Support,
+                Server-Team, Bau-Team, Event-Team und Custom Skins.
+                - Begründungspflicht via Modal beim Ticket-Öffnen
+                - Granulare Rollen-Pings pro Kategorie (/tickets role)
+                - 100% Reboot-persistente Steuerungs-Buttons (Claim, Transfer, Add User, Close)
+                - Pflicht-Schließungsbegründung via Modal
+                - 1 bis 10 Sterne Kundenbewertungssystem mit Feedback
+                - Vollständige Text-Transkripte und Archivierung im Log-Kanal
+
+SERVER:         Republic of Aurek Community (Star Wars GAR Roleplay)
+ENTWICKLER:     Imperator Keksi
+DISCORD-ID:     660922908427812885
+GITHUB-REPO:    https://github.com/ImperatorKeksi/roa-community-bot
+LIZENZ:         Open-Source (MIT)
+=============================================================================
+"""
+
+import discord
+from discord.ext import commands
+from discord import app_commands, ui
+import logging
+from typing import Optional, List
+from datetime import datetime
+import io
+
+from config import COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, TICKET_CATEGORIES, DEV_FOOTER
+from database.db import Database
+
+logger = logging.getLogger("roa.tickets")
+
+
+# ==========================================
+# 1. MODALS ZUR TICKET-ERSTELLUNG (BEGRÜNDUNG)
+# ==========================================
+class BaseTicketModal(ui.Modal):
+    def __init__(self, bot: commands.Bot, db: Database, ticket_type: str):
+        self.bot = bot
+        self.db = db
+        self.ticket_type = ticket_type
+        cat_info = TICKET_CATEGORIES.get(ticket_type, TICKET_CATEGORIES["support"])
+        super().__init__(title=f"Ticket: {cat_info['label'][:40]}")
+
+        if ticket_type == "support":
+            self.thema = ui.TextInput(label="Thema / Betreff", placeholder="z. B. Frage zu Regeln, Spieler-Meldung...", max_length=100, required=True)
+            self.begruendung = ui.TextInput(label="Genaue Begründung & Anliegen", style=discord.TextStyle.paragraph, placeholder="Beschreibe dein Anliegen möglichst detailliert...", required=True)
+            self.add_item(self.thema)
+            self.add_item(self.begruendung)
+
+        elif ticket_type in ["team", "bauteam", "eventteam"]:
+            self.personalien = ui.TextInput(label="Alter & IC-Name", placeholder="z. B. 19 Jahre | CT-1234 Keks", max_length=100, required=True)
+            self.erfahrung = ui.TextInput(label="Erfahrungen in diesem Bereich", style=discord.TextStyle.paragraph, placeholder="Hast du Vorerfahrung auf anderen Servern?", required=True)
+            self.motivation = ui.TextInput(label="Warum möchtest du zu Aurek?", style=discord.TextStyle.paragraph, placeholder="Was zeichnet dich aus?", required=True)
+            self.add_item(self.personalien)
+            self.add_item(self.erfahrung)
+            self.add_item(self.motivation)
+
+        elif ticket_type == "skin":
+            self.skin_ic = ui.TextInput(label="IC-Name & Einheit", placeholder="z. B. 501st Lieutenant Alpha", max_length=100, required=True)
+            self.skin_link = ui.TextInput(label="Link zur Textur / Modell (Drive, Imgur, etc.)", placeholder="https://...", required=True)
+            self.skin_details = ui.TextInput(label="Beschreibung / Besonderheiten", style=discord.TextStyle.paragraph, placeholder="Farbakzente, Rüstungsdetails...", required=True)
+            self.add_item(self.skin_ic)
+            self.add_item(self.skin_link)
+            self.add_item(self.skin_details)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        cfg = await self.db.get_settings(guild.id)
+
+        # Kategorie ermitteln
+        category = None
+        if cfg.get("ticket_category_id"):
+            category = guild.get_channel(cfg["ticket_category_id"])
+
+        cat_info = TICKET_CATEGORIES.get(self.ticket_type, TICKET_CATEGORIES["support"])
+        prefix = cat_info["prefix"]
+        channel_name = f"{prefix}-{interaction.user.name[:15]}".lower().replace(" ", "-")
+
+        # Kategorie-spezifische Rolle ermitteln
+        role_key = f"ticket_role_{self.ticket_type}"
+        target_role_id = cfg.get(role_key) or cfg.get("ticket_support_role_id")
+        assigned_role = guild.get_role(target_role_id) if target_role_id else None
+
+        # Rollen-Rechte aufbauen
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(read_messages=False),
+            interaction.user: discord.PermissionOverwrite(read_messages=True, send_messages=True, attach_files=True, embed_links=True),
+            guild.me: discord.PermissionOverwrite(read_messages=True, send_messages=True, manage_channels=True, manage_messages=True)
+        }
+
+        if assigned_role:
+            overwrites[assigned_role] = discord.PermissionOverwrite(read_messages=True, send_messages=True, attach_files=True)
+
+        ticket_channel = await guild.create_text_channel(
+            name=channel_name,
+            category=category,
+            overwrites=overwrites,
+            topic=f"Ticket von {interaction.user} (ID: {interaction.user.id}) | Typ: {cat_info['label']}"
+        )
+
+        # Begründung zusammenfassen
+        reason_summary = ""
+        if self.ticket_type == "support":
+            reason_summary = f"**Thema:** {self.thema.value}\n**Begründung:**\n{self.begruendung.value}"
+        elif self.ticket_type in ["team", "bauteam", "eventteam"]:
+            reason_summary = (
+                f"**Alter & IC:** {self.personalien.value}\n\n"
+                f"**Erfahrungen:**\n{self.erfahrung.value}\n\n"
+                f"**Motivation:**\n{self.motivation.value}"
+            )
+        elif self.ticket_type == "skin":
+            reason_summary = (
+                f"**IC-Name:** {self.skin_ic.value}\n"
+                f"**Textur-Link:** {self.skin_link.value}\n\n"
+                f"**Details:**\n{self.skin_details.value}"
+            )
+
+        # In DB speichern
+        await self.db.create_ticket(
+            channel_id=ticket_channel.id,
+            guild_id=guild.id,
+            user_id=interaction.user.id,
+            ticket_type=self.ticket_type,
+            reason=reason_summary
+        )
+
+        # Begrüßungs-Embed im Ticket
+        embed = discord.Embed(
+            title=f"{cat_info['emoji']} {cat_info['label']}",
+            description=(
+                f"Willkommen {interaction.user.mention} in deinem Ticket!\n"
+                f"Ein zuständiges Teammitglied wird sich in Kürze um dein Anliegen kümmern.\n\n"
+                f"### 📋 Eingereichte Angaben & Begründung:\n{reason_summary}"
+            ),
+            color=COLOR_PRIMARY,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Support • {DEV_FOOTER}")
+
+        view = TicketControlView(self.bot, self.db)
+        ping_content = f"{interaction.user.mention} {assigned_role.mention if assigned_role else ''}".strip()
+        control_msg = await ticket_channel.send(content=ping_content, embed=embed, view=view)
+        await control_msg.pin()
+
+        await interaction.followup.send(
+            f"✅ Dein Ticket wurde erfolgreich erstellt: {ticket_channel.mention}",
+            ephemeral=True
+        )
+
+
+# ==========================================
+# 2. MODAL: USER ZUM TICKET HINZUFÜGEN
+# ==========================================
+class AddUserModal(ui.Modal, title="User zum Ticket hinzufügen"):
+    user_input = ui.TextInput(
+        label="Discord User-ID oder @Mention",
+        placeholder="z. B. 123456789012345678 oder @Username",
+        required=True
+    )
+
+    def __init__(self, bot: commands.Bot, channel: discord.TextChannel):
+        super().__init__()
+        self.bot = bot
+        self.channel = channel
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        raw_val = self.user_input.value.strip()
+        user_id = None
+
+        if raw_val.startswith("<@") and raw_val.endswith(">"):
+            raw_val = raw_val.replace("<@", "").replace("!", "").replace(">", "")
+        
+        try:
+            user_id = int(raw_val)
+        except ValueError:
+            pass
+
+        member = interaction.guild.get_member(user_id) if user_id else None
+        if not member:
+            # Versuche Namens-Suche
+            member = discord.utils.find(lambda m: m.name.lower() == raw_val.lower() or (m.nick and m.nick.lower() == raw_val.lower()), interaction.guild.members)
+
+        if not member:
+            await interaction.followup.send("❌ Nutzer konnte nicht auf dem Server gefunden werden.", ephemeral=True)
+            return
+
+        await self.channel.set_permissions(member, read_messages=True, send_messages=True, attach_files=True, embed_links=True)
+        await self.channel.send(f"➕ {interaction.user.mention} hat {member.mention} zum Ticket hinzugefügt.")
+        await interaction.followup.send(f"✅ {member.mention} wurde erfolgreich zum Ticket hinzugefügt.", ephemeral=True)
+
+
+# ==========================================
+# 3. MODAL: TICKET SCHLIESSEN (PFLICHTBEGRÜNDUNG)
+# ==========================================
+class CloseReasonModal(ui.Modal, title="Ticket schließen – Begründung"):
+    reason = ui.TextInput(
+        label="Schließungsgrund / Lösung",
+        style=discord.TextStyle.paragraph,
+        placeholder="Warum wird dieses Ticket geschlossen? Wie wurde das Anliegen gelöst?",
+        min_length=5,
+        required=True
+    )
+
+    def __init__(self, bot: commands.Bot, db: Database, ticket_creator_id: int):
+        super().__init__()
+        self.bot = bot
+        self.db = db
+        self.ticket_creator_id = ticket_creator_id
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        channel = interaction.channel
+        guild = interaction.guild
+        closer = interaction.user
+        close_reason = self.reason.value
+
+        ticket_data = await self.db.get_ticket(channel.id)
+        if not ticket_data:
+            await interaction.followup.send("❌ Ticket-Daten nicht in der Datenbank gefunden.", ephemeral=True)
+            return
+
+        # 1. Transkript erstellen
+        messages = []
+        async for m in channel.history(limit=500, oldest_first=True):
+            time_str = m.created_at.strftime("%Y-%m-%d %H:%M:%S")
+            content = m.content or ""
+            if m.embeds:
+                content += " [Embed]"
+            if m.attachments:
+                content += f" [Dateien: {', '.join(a.url for a in m.attachments)}]"
+            messages.append(f"[{time_str}] {m.author} ({m.author.id}): {content}")
+
+        transcript_text = "\n".join(messages)
+        transcript_file = discord.File(io.BytesIO(transcript_text.encode("utf-8")), filename=f"transcript-{channel.name}.txt")
+
+        # 2. Bewertung an den Ersteller senden
+        creator = guild.get_member(self.ticket_creator_id)
+        if creator and not creator.bot:
+            try:
+                rating_embed = discord.Embed(
+                    title="⭐ Bewerte deinen Support bei Republic of Aurek",
+                    description=(
+                        f"Dein Ticket `{channel.name}` wurde soeben von {closer.mention} geschlossen.\n\n"
+                        f"**Schließungsgrund:**\n`{close_reason}`\n\n"
+                        f"Bitte nimm dir kurz Zeit und bewerte unseren Support auf einer Skala von **1 bis 10 Sternen**."
+                    ),
+                    color=COLOR_PRIMARY
+                )
+                rating_view = TicketRatingView(self.bot, self.db, channel.name, closer.id, close_reason, guild.id)
+                await creator.send(embed=rating_embed, view=rating_view)
+            except Exception as e:
+                logger.warning(f"Konnte Bewertungs-DM nicht an {creator} senden: {e}")
+
+        # 3. Log-Eintrag posten
+        cfg = await self.db.get_settings(guild.id)
+        log_channel_id = cfg.get("ticket_logs_channel_id")
+        if log_channel_id:
+            log_chan = guild.get_channel(log_channel_id)
+            if log_chan:
+                log_embed = discord.Embed(
+                    title=f"📁 Ticket geschlossen: #{channel.name}",
+                    color=COLOR_WARNING,
+                    timestamp=datetime.now()
+                )
+                log_embed.add_field(name="Ersteller", value=f"<@{self.ticket_creator_id}>", inline=True)
+                log_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
+                log_embed.add_field(name="Ticket-Typ", value=f"`{ticket_data.get('ticket_type', 'Unbekannt')}`", inline=True)
+                log_embed.add_field(name="Ursprüngliche Begründung", value=ticket_data.get("reason", "Keine")[:500], inline=False)
+                log_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
+                log_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
+
+                try:
+                    await log_chan.send(embed=log_embed, file=transcript_file)
+                except Exception as e:
+                    logger.error(f"Fehler beim Senden des Ticket-Logs: {e}")
+
+        # 4. In DB löschen und Channel löschen
+        await self.db.delete_ticket(channel.id)
+        await interaction.followup.send("🔒 Ticket wird geschlossen und archiviert...")
+        await channel.delete(reason=f"Ticket geschlossen von {closer}: {close_reason}")
+
+
+# ==========================================
+# 4. VIEW: TICKET STEUERUNG (BUTTONS IM TICKET - 100% REBOOT-PERSISTENT)
+# ==========================================
+class TicketControlView(ui.View):
+    def __init__(self, bot: commands.Bot, db: Database):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.db = db
+
+    @ui.button(label="Übernehmen", style=discord.ButtonStyle.success, emoji="✋", custom_id="ticket_claim")
+    async def claim_ticket(self, interaction: discord.Interaction, button: ui.Button):
+        ticket = await self.db.get_ticket(interaction.channel_id)
+        if not ticket:
+            await interaction.response.send_message("❌ Ticket-Daten nicht in der Datenbank gefunden.", ephemeral=True)
+            return
+
+        if ticket.get("claimed_by_id"):
+            claimer = interaction.guild.get_member(ticket["claimed_by_id"])
+            await interaction.response.send_message(f"⚠️ Dieses Ticket wird bereits von {claimer.mention if claimer else 'einem Teammitglied'} bearbeitet.", ephemeral=True)
+            return
+
+        await self.db.update_ticket(interaction.channel_id, claimed_by_id=interaction.user.id, status="claimed")
+        
+        button.disabled = True
+        button.label = f"Bearbeitet von {interaction.user.name}"
+        try:
+            await interaction.message.edit(view=self)
+        except Exception:
+            pass
+
+        embed = discord.Embed(
+            description=f"✋ {interaction.user.mention} hat dieses Ticket übernommen und ist ab sofort dein persönlicher Ansprechpartner.",
+            color=COLOR_SUCCESS
+        )
+        await interaction.response.send_message(embed=embed)
+
+    @ui.button(label="Weiterleiten", style=discord.ButtonStyle.primary, emoji="🔄", custom_id="ticket_transfer")
+    async def transfer_ticket(self, interaction: discord.Interaction, button: ui.Button):
+        # Dropdown zur Weiterleitung anzeigen
+        view = ui.View(timeout=60)
+        select = ui.Select(
+            placeholder="Wähle die Ziel-Abteilung...",
+            options=[
+                discord.SelectOption(label="Support-Team", value="support", emoji="🎫"),
+                discord.SelectOption(label="Serverleitung / Management", value="leitung", emoji="👑"),
+                discord.SelectOption(label="Bau-Team Leitung", value="bauteam", emoji="🔨"),
+                discord.SelectOption(label="Event-Team Leitung", value="eventteam", emoji="🎉"),
+                discord.SelectOption(label="Custom Skin Team", value="skin", emoji="🎨"),
+            ]
+        )
+
+        async def select_callback(select_interaction: discord.Interaction):
+            dept = select.values[0]
+            label = next(opt.label for opt in select.options if opt.value == dept)
+            await self.db.update_ticket(interaction.channel_id, ticket_type=dept)
+
+            # Neue Rolle berechtigen und pingen
+            cfg = await self.db.get_settings(interaction.guild_id)
+            dept_role_id = cfg.get(f"ticket_role_{dept}") or cfg.get("ticket_support_role_id")
+            dept_role = interaction.guild.get_role(dept_role_id) if dept_role_id else None
+
+            if dept_role:
+                try:
+                    await interaction.channel.set_permissions(dept_role, read_messages=True, send_messages=True, attach_files=True)
+                except Exception:
+                    pass
+
+            embed = discord.Embed(
+                description=f"🔄 Das Ticket wurde erfolgreich an **{label}** weitergeleitet.",
+                color=COLOR_PRIMARY
+            )
+            ping = dept_role.mention if dept_role else ""
+            await select_interaction.response.send_message(content=ping, embed=embed)
+
+        select.callback = select_callback
+        view.add_item(select)
+        await interaction.response.send_message("Bitte wähle die Abteilung aus, an die das Ticket übertragen werden soll:", view=view, ephemeral=True)
+
+    @ui.button(label="User hinzufügen", style=discord.ButtonStyle.secondary, emoji="➕", custom_id="ticket_add_user")
+    async def add_user_btn(self, interaction: discord.Interaction, button: ui.Button):
+        modal = AddUserModal(self.bot, interaction.channel)
+        await interaction.response.send_modal(modal)
+
+    @ui.button(label="Schließen", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="ticket_close")
+    async def close_ticket(self, interaction: discord.Interaction, button: ui.Button):
+        ticket = await self.db.get_ticket(interaction.channel_id)
+        creator_id = ticket["user_id"] if ticket else interaction.user.id
+        modal = CloseReasonModal(self.bot, self.db, creator_id)
+        await interaction.response.send_modal(modal)
+
+
+# ==========================================
+# 5. VIEW: 1-10 STERNE BEWERTUNG
+# ==========================================
+class TicketRatingView(ui.View):
+    def __init__(self, bot: commands.Bot, db: Database, ticket_name: str, staff_id: int, close_reason: str, guild_id: int):
+        super().__init__(timeout=86400)
+        self.bot = bot
+        self.db = db
+        self.ticket_name = ticket_name
+        self.staff_id = staff_id
+        self.close_reason = close_reason
+        self.guild_id = guild_id
+
+        # Select Menü für 1 bis 10 Sterne
+        options = [
+            discord.SelectOption(label=f"{i} von 10 Sternen", value=str(i), emoji="⭐", description=f"{i}/10 Bewertung")
+            for i in range(10, 0, -1)
+        ]
+        self.rating_select = ui.Select(placeholder="Wähle deine Bewertung (1 bis 10 Sterne)...", options=options)
+        self.rating_select.callback = self.select_rating
+        self.add_item(self.rating_select)
+
+    async def select_rating(self, interaction: discord.Interaction):
+        stars = int(self.rating_select.values[0])
+        # Modal für schriftliches Feedback
+        modal = RatingFeedbackModal(self.bot, self.db, self.ticket_name, self.staff_id, self.close_reason, self.guild_id, stars)
+        await interaction.response.send_modal(modal)
+
+
+class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
+    feedback = ui.TextInput(
+        label="Dein persönliches Feedback (Optional)",
+        style=discord.TextStyle.paragraph,
+        placeholder="Was lief gut? Was kann das Team verbessern?",
+        required=False,
+        max_length=500
+    )
+
+    def __init__(self, bot: commands.Bot, db: Database, ticket_name: str, staff_id: int, close_reason: str, guild_id: int, stars: int):
+        super().__init__()
+        self.bot = bot
+        self.db = db
+        self.ticket_name = ticket_name
+        self.staff_id = staff_id
+        self.close_reason = close_reason
+        self.guild_id = guild_id
+        self.stars = stars
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        guild = self.bot.get_guild(self.guild_id)
+        if not guild:
+            await interaction.followup.send("Vielen Dank für deine Bewertung!", ephemeral=True)
+            return
+
+        cfg = await self.db.get_settings(self.guild_id)
+        ratings_channel_id = cfg.get("ticket_ratings_channel_id") or cfg.get("ticket_logs_channel_id")
+        
+        star_str = "⭐" * self.stars + "☆" * (10 - self.stars)
+        user_fb = self.feedback.value or "*Kein Kommentar abgegeben*"
+
+        if ratings_channel_id:
+            chan = guild.get_channel(ratings_channel_id)
+            if chan:
+                embed = discord.Embed(
+                    title=f"🌟 Neue Ticket-Bewertung ({self.stars}/10)",
+                    color=COLOR_SUCCESS if self.stars >= 7 else (COLOR_WARNING if self.stars >= 4 else COLOR_DANGER),
+                    timestamp=datetime.now()
+                )
+                embed.add_field(name="Ticket", value=f"`#{self.ticket_name}`", inline=True)
+                embed.add_field(name="User", value=interaction.user.mention, inline=True)
+                embed.add_field(name="Bearbeiter", value=f"<@{self.staff_id}>", inline=True)
+                embed.add_field(name="Wertung", value=f"**{self.stars}/10**\n`{star_str}`", inline=False)
+                embed.add_field(name="Kunden-Feedback", value=f"💬 {user_fb}", inline=False)
+                embed.set_footer(text=f"ROA Feedback-System • {DEV_FOOTER}")
+                try:
+                    await chan.send(embed=embed)
+                except Exception as e:
+                    logger.error(f"Konnte Bewertungs-Post nicht senden: {e}")
+
+        await interaction.followup.send("✅ Herzlichen Dank! Dein Feedback wurde erfolgreich an die Leitung übermittelt.", ephemeral=True)
+
+
+# ==========================================
+# 6. VIEW: HAUPTPANEL IM DISCORD
+# ==========================================
+class TicketLauncherView(ui.View):
+    def __init__(self, bot: commands.Bot, db: Database):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.db = db
+
+    @ui.button(label="Support", style=discord.ButtonStyle.primary, emoji="🎫", custom_id="panel_support")
+    async def btn_support(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "support"))
+
+    @ui.button(label="Bewerbung Team", style=discord.ButtonStyle.secondary, emoji="🛡️", custom_id="panel_team")
+    async def btn_team(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "team"))
+
+    @ui.button(label="Bewerbung Bau-Team", style=discord.ButtonStyle.secondary, emoji="🔨", custom_id="panel_bau")
+    async def btn_bau(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "bauteam"))
+
+    @ui.button(label="Bewerbung Event-Team", style=discord.ButtonStyle.secondary, emoji="🎉", custom_id="panel_event")
+    async def btn_event(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "eventteam"))
+
+    @ui.button(label="Custom Skin", style=discord.ButtonStyle.success, emoji="🎨", custom_id="panel_skin")
+    async def btn_skin(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "skin"))
+
+
+# ==========================================
+# 7. COG DEFINITION
+# ==========================================
+class Tickets(commands.Cog):
+    def __init__(self, bot: commands.Bot, db: Database):
+        self.bot = bot
+        self.db = db
+        # Registriere persistente Views für 100% Reboot- und Crash-Sicherheit
+        self.bot.add_view(TicketLauncherView(self.bot, self.db))
+        self.bot.add_view(TicketControlView(self.bot, self.db))
+
+    tickets_group = app_commands.Group(name="tickets", description="Verwaltung des Ticket-Systems")
+
+    @tickets_group.command(name="panel", description="Sendet das offizielle Ticket- und Bewerbungs-Panel in einen Kanal")
+    @app_commands.describe(channel="Der Kanal, in dem das Ticket-Panel gepostet werden soll")
+    @app_commands.default_permissions(administrator=True)
+    async def post_panel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        await interaction.response.defer(ephemeral=True)
+
+        embed = discord.Embed(
+            title="🌌 Republic of Aurek – Ticket- & Bewerbungszentrum",
+            description=(
+                "Willkommen in der Anlaufstelle der Community!\n"
+                "Wähle unten die passende Kategorie für dein Anliegen:\n\n"
+                "🎫 **Allgemeiner Support** — Fragen, Anliegen, Regelbeschwerden\n"
+                "🛡️ **Bewerbung Server-Team** — Werde Teil unseres Teams\n"
+                "🔨 **Bewerbung Bau-Team** — Mappe und gestalte neue Welten\n"
+                "🎉 **Bewerbung Event-Team** — Plane epische Schlachten und Events\n"
+                "🎨 **Custom Skin Ticket** — Beantrage oder reiche deinen eigenen Skin ein\n\n"
+                "⚠️ *Hinweis: Ein Ticket erfordert beim Öffnen stets eine kurze Begründung bzw. das Ausfüllen des Formulars.*"
+            ),
+            color=COLOR_PRIMARY
+        )
+        embed.set_footer(text=f"ROA Support-Zentrum • {DEV_FOOTER}")
+
+        view = TicketLauncherView(self.bot, self.db)
+        await channel.send(embed=embed, view=view)
+
+        await interaction.followup.send(f"✅ Das Ticket-Panel wurde erfolgreich in {channel.mention} gepostet!", ephemeral=True)
+
+
+    @tickets_group.command(name="role", description="Legt fest, welche Rolle für eine bestimmte Ticket-Kategorie zuständig ist und gepingt wird")
+    @app_commands.describe(
+        kategorie="Die Ticket-Kategorie",
+        rolle="Die zuständige Team-Rolle, die bei Ticket-Eröffnung gepingt wird"
+    )
+    @app_commands.choices(kategorie=[
+        app_commands.Choice(name="Allgemeiner Support", value="support"),
+        app_commands.Choice(name="Bewerbung: Server-Team", value="team"),
+        app_commands.Choice(name="Bewerbung: Bau-Team", value="bauteam"),
+        app_commands.Choice(name="Bewerbung: Event-Team", value="eventteam"),
+        app_commands.Choice(name="Custom Skin Ticket", value="skin")
+    ])
+    @app_commands.default_permissions(administrator=True)
+    async def set_category_role(self, interaction: discord.Interaction, kategorie: app_commands.Choice[str], rolle: discord.Role):
+        await interaction.response.defer(ephemeral=True)
+
+        col_name = f"ticket_role_{kategorie.value}"
+        await self.db.update_settings(interaction.guild_id, **{col_name: rolle.id})
+
+        embed = discord.Embed(
+            title="✅ Ticket-Rolle zugewiesen",
+            description=(
+                f"Kategorie: **{kategorie.name}**\n"
+                f"Zuständige Rolle: {rolle.mention}\n\n"
+                f"Sobald ein User ein Ticket dieser Kategorie öffnet oder dorthin weitergeleitet wird, "
+                f"erhält diese Rolle automatisch Zugriff und wird gepingt!"
+            ),
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Support-Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+
+async def setup(bot: commands.Bot):
+    db: Database = bot.db  # type: ignore
+    await bot.add_cog(Tickets(bot, db))

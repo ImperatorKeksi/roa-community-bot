@@ -1,0 +1,249 @@
+"""
+=============================================================================
+PROJEKT:        Republic of Aurek Community (ROA) Discord Bot
+DATEI:          cogs/admin.py
+BESCHREIBUNG:   Zentrale Administration, Dashboard & Datensicherung.
+                - /setup dashboard: Visuelle Übersicht aller Kanäle und Einstellungen
+                - /setup github: Setzt den Repository-Link direkt im Discord
+                - /setup tickets: Weist Ticket-Kategorien und Log-Kanäle zu
+                - /backup create: Erstellt SQLite-Dump und sendet die .db Datei im Discord
+                - /backup list: Listet gespeicherte Backups auf dem Proxmox-Server
+
+SERVER:         Republic of Aurek Community (Star Wars GAR Roleplay)
+ENTWICKLER:     Imperator Keksi
+DISCORD-ID:     660922908427812885
+GITHUB-REPO:    https://github.com/ImperatorKeksi/roa-community-bot
+LIZENZ:         Open-Source (MIT)
+=============================================================================
+"""
+
+import discord
+from discord.ext import commands
+from discord import app_commands
+import logging
+import os
+import shutil
+from datetime import datetime
+from typing import Optional
+
+from config import COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER
+from database.db import Database, DB_PATH
+
+logger = logging.getLogger("roa.admin")
+
+
+class Admin(commands.Cog):
+    def __init__(self, bot: commands.Bot, db: Database):
+        self.bot = bot
+        self.db = db
+        self.backup_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "backups")
+        os.makedirs(self.backup_dir, exist_ok=True)
+
+    setup_group = app_commands.Group(name="setup", description="Zentrales Setup aller Bot-Module")
+
+    @setup_group.command(name="tickets", description="Konfiguriert die Ticket-Kategorie, Support-Rolle und Log-Kanäle")
+    @app_commands.describe(
+        category="Kategorie, in der Ticket-Kanäle erstellt werden",
+        logs_channel="Kanal für Transkripte und Schließungs-Protokolle",
+        ratings_channel="Kanal für 1-10 Sterne Kundenbewertungen",
+        support_role="Rolle für Supporter, die Zugriff auf Tickets erhalten"
+    )
+    @app_commands.default_permissions(administrator=True)
+    async def setup_tickets(
+        self,
+        interaction: discord.Interaction,
+        category: Optional[discord.CategoryChannel] = None,
+        logs_channel: Optional[discord.TextChannel] = None,
+        ratings_channel: Optional[discord.TextChannel] = None,
+        support_role: Optional[discord.Role] = None
+    ):
+        await interaction.response.defer(ephemeral=True)
+
+        updates = {}
+        if category:
+            updates["ticket_category_id"] = category.id
+        if logs_channel:
+            updates["ticket_logs_channel_id"] = logs_channel.id
+        if ratings_channel:
+            updates["ticket_ratings_channel_id"] = ratings_channel.id
+        if support_role:
+            updates["ticket_support_role_id"] = support_role.id
+
+        if not updates:
+            await interaction.followup.send("⚠️ Keine Parameter übergeben.", ephemeral=True)
+            return
+
+        await self.db.update_settings(interaction.guild_id, **updates)
+
+        embed = discord.Embed(
+            title="✅ Ticket-Einstellungen aktualisiert",
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        if category:
+            embed.add_field(name="Kategorie", value=category.name, inline=True)
+        if logs_channel:
+            embed.add_field(name="Log-Kanal", value=logs_channel.mention, inline=True)
+        if ratings_channel:
+            embed.add_field(name="Bewertungs-Kanal", value=ratings_channel.mention, inline=True)
+        if support_role:
+            embed.add_field(name="Support-Rolle", value=support_role.mention, inline=True)
+
+        embed.set_footer(text=f"ROA Dashboard • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="github", description="Legt den GitHub Repository-Link für den /github Befehl fest")
+    @app_commands.describe(url="Der vollständige Link zum GitHub Repository (z. B. https://github.com/ImperatorKeksi/roa-community-bot)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_github(self, interaction: discord.Interaction, url: str):
+        await interaction.response.defer(ephemeral=True)
+
+        if not url.startswith("http://") and not url.startswith("https://"):
+            url = f"https://{url}"
+
+        await self.db.update_settings(interaction.guild_id, **{"github_url": url.strip()})
+
+        embed = discord.Embed(
+            title="✅ GitHub Link aktualisiert",
+            description=f"Der Open-Source Link wurde auf **{url}** gesetzt.\nNutzer können ihn ab sofort mit `/github` aufrufen.",
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="dashboard", description="Übersicht aller aktuellen Server-Einstellungen")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_dashboard(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        cfg = await self.db.get_settings(interaction.guild_id)
+        rl_cfg = await self.db.get_rangliste_settings(interaction.guild_id)
+
+        embed = discord.Embed(
+            title="⚙️ ROA Community Bot – Dashboard & Konfiguration",
+            description="Hier siehst du alle aktuell gespeicherten Einstellungen. Alles wird direkt über Discord konfiguriert.",
+            color=COLOR_PRIMARY,
+            timestamp=datetime.now()
+        )
+
+        # Willkommen
+        w_chan = f"<#{cfg.get('welcome_channel_id')}>" if cfg.get("welcome_channel_id") else "*Nicht konfiguriert*"
+        w_status = "✅ Aktiv" if cfg.get("welcome_enabled") else "❌ Deaktiviert"
+        embed.add_field(name="👋 Willkommen", value=f"Kanal: {w_chan}\nStatus: {w_status}", inline=True)
+
+        # Abschied
+        l_chan = f"<#{cfg.get('leave_channel_id')}>" if cfg.get("leave_channel_id") else "*Nicht konfiguriert*"
+        l_status = "✅ Aktiv" if cfg.get("leave_enabled") else "❌ Deaktiviert"
+        embed.add_field(name="👋 Abschied", value=f"Kanal: {l_chan}\nStatus: {l_status}", inline=True)
+
+        # Rangliste
+        rl_chan = f"<#{rl_cfg.get('channel_id')}>" if rl_cfg and rl_cfg.get("channel_id") else "*Nicht konfiguriert*"
+        rl_status = "⏸️ Pausiert" if (rl_cfg and rl_cfg.get("is_paused")) else "▶️ Läuft (alle 3 Min.)"
+        embed.add_field(name="✨ Ranglisten-Rotation", value=f"Kanal: {rl_chan}\nStatus: {rl_status}", inline=True)
+
+        # Dynamic Voice
+        v_chan = f"<#{cfg.get('voice_hub_channel_id')}>" if cfg.get("voice_hub_channel_id") else "*Nicht konfiguriert*"
+        embed.add_field(name="🔊 Dynamic Voice", value=f"Hub-Kanal: {v_chan}", inline=True)
+
+        # Tickets
+        t_logs = f"<#{cfg.get('ticket_logs_channel_id')}>" if cfg.get("ticket_logs_channel_id") else "*Nicht konfiguriert*"
+        t_rates = f"<#{cfg.get('ticket_ratings_channel_id')}>" if cfg.get("ticket_ratings_channel_id") else "*Nicht konfiguriert*"
+        
+        # Spezifische Rollen
+        r_sup = f"<@&{cfg['ticket_role_support']}>" if cfg.get("ticket_role_support") else "Standard"
+        r_team = f"<@&{cfg['ticket_role_team']}>" if cfg.get("ticket_role_team") else "Standard"
+        r_bau = f"<@&{cfg['ticket_role_bauteam']}>" if cfg.get("ticket_role_bauteam") else "Standard"
+        r_event = f"<@&{cfg['ticket_role_eventteam']}>" if cfg.get("ticket_role_eventteam") else "Standard"
+        r_skin = f"<@&{cfg['ticket_role_skin']}>" if cfg.get("ticket_role_skin") else "Standard"
+
+        embed.add_field(
+            name="🎫 Tickets & Ping-Rollen",
+            value=(
+                f"Logs: {t_logs} | Bewertungen: {t_rates}\n"
+                f"• Support: {r_sup} | Team: {r_team}\n"
+                f"• Bau-Team: {r_bau} | Event-Team: {r_event} | Skin: {r_skin}"
+            ),
+            inline=False
+        )
+
+        # Geburtstage
+        b_chan = f"<#{cfg.get('birthday_channel_id')}>" if cfg.get("birthday_channel_id") else "*Nicht konfiguriert*"
+        b_role = f"<@&{cfg.get('birthday_role_id')}>" if cfg.get("birthday_role_id") else "*Nicht zugewiesen*"
+        embed.add_field(name="🎂 Geburtstagssystem", value=f"Kanal: {b_chan}\nRolle: {b_role}", inline=True)
+
+        # Zahlenspiel
+        c_chan = f"<#{cfg.get('counting_channel_id')}>" if cfg.get("counting_channel_id") else "*Nicht konfiguriert*"
+        c_cur = cfg.get("counting_current", 0)
+        c_high = cfg.get("counting_highscore", 0)
+        embed.add_field(name="🔢 Zahlenspiel", value=f"Kanal: {c_chan}\nAktuell: **{c_cur}** | Highscore: **{c_high}**", inline=True)
+
+        embed.set_footer(text=f"ROA Dashboard • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    backup_group = app_commands.Group(name="backup", description="Verwaltung von Datenbank-Backups")
+
+    @backup_group.command(name="create", description="Erstellt sofort ein vollständiges Backup der Datenbank und sendet es")
+    @app_commands.default_permissions(administrator=True)
+    async def create_backup(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_filename = f"roa_backup_{timestamp}.db"
+        backup_path = os.path.join(self.backup_dir, backup_filename)
+
+        if not os.path.exists(DB_PATH):
+            await interaction.followup.send("❌ Keine Quelldatenbank gefunden.", ephemeral=True)
+            return
+
+        try:
+            shutil.copy2(DB_PATH, backup_path)
+            file = discord.File(backup_path, filename=backup_filename)
+
+            embed = discord.Embed(
+                title="💾 Datenbank-Backup erfolgreich erstellt",
+                description=(
+                    f"Dateiname: `{backup_filename}`\n"
+                    f"Speicherort auf Server: `{backup_path}`\n\n"
+                    "Die vollständige SQLite-Datenbank ist als Anhang beigefügt."
+                ),
+                color=COLOR_SUCCESS,
+                timestamp=datetime.now()
+            )
+            embed.set_footer(text=f"ROA Backup-System • {DEV_FOOTER}")
+            await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+        except Exception as e:
+            logger.error(f"Fehler bei Backup-Erstellung: {e}")
+            await interaction.followup.send(f"❌ Fehler bei der Backup-Erstellung: {e}", ephemeral=True)
+
+    @backup_group.command(name="list", description="Listet alle gespeicherten Backups auf dem Server auf")
+    @app_commands.default_permissions(administrator=True)
+    async def list_backups(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        files = sorted(os.listdir(self.backup_dir), reverse=True)
+        db_files = [f for f in files if f.endswith(".db")]
+
+        if not db_files:
+            await interaction.followup.send("ℹ️ Es sind noch keine Backups im Backup-Verzeichnis vorhanden.", ephemeral=True)
+            return
+
+        lines = []
+        for f in db_files[:15]:
+            path = os.path.join(self.backup_dir, f)
+            size_kb = os.path.getsize(path) / 1024
+            lines.append(f"📦 `{f}` ({size_kb:.1f} KB)")
+
+        embed = discord.Embed(
+            title="💾 Gespeicherte Backups",
+            description="\n".join(lines),
+            color=COLOR_PRIMARY,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"Insgesamt {len(db_files)} Backups gespeichert")
+        embed.set_footer(text=f"ROA Dashboard • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+
+async def setup(bot: commands.Bot):
+    db: Database = bot.db  # type: ignore
+    await bot.add_cog(Admin(bot, db))
