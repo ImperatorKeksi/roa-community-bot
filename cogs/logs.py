@@ -22,23 +22,147 @@ LIZENZ:         Open-Source (MIT)
 
 import discord
 from discord.ext import commands
+from discord import app_commands, ui
 import logging
 import asyncio
 from datetime import datetime
 from typing import Optional, Tuple
 
 from config import (
-    COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER, DEV_MENTION
+    COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER, DEV_MENTION,
+    CHANNEL_ID_ENTBANNUNGSANTRAG, ENTBANNUNGSANTRAG_URL, ROLE_ID_TEAM_LEITUNG
 )
 from database.db import Database
 
 logger = logging.getLogger("roa.logs")
 
 
+class BanAppealModal(ui.Modal, title="Entbannungsantrag melden"):
+    ingame_name = ui.TextInput(
+        label="Ingame-Name & Rang",
+        placeholder="z. B. CT-1234 Keks | Sergeant",
+        max_length=100,
+        required=True
+    )
+    appeal_notes = ui.TextInput(
+        label="Anmerkung / Kurze Stellungnahme",
+        style=discord.TextStyle.paragraph,
+        placeholder="Kurze Erklärung oder Nachricht an die Teamleitung...",
+        max_length=1000,
+        required=False
+    )
+
+    def __init__(self, bot: commands.Bot, db: Database):
+        super().__init__()
+        self.bot = bot
+        self.db = db
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        user = interaction.user
+        ban_rec = await self.db.get_ban_record(user.id) or {}
+
+        # In DB vermerken
+        notes_val = self.appeal_notes.value or "Keine zusätzlichen Anmerkungen"
+        await self.db.set_appeal_submitted(
+            user_id=user.id,
+            ingame_name=self.ingame_name.value,
+            notes=notes_val
+        )
+
+        now_ts = int(datetime.now().timestamp())
+        ban_reason = ban_rec.get("ban_reason") or "Nicht im Audit-Log hinterlegt"
+        banned_by = ban_rec.get("banned_by_name") or "Server-Team"
+
+        # Embed gemäß Vorlage von AlDarkVikex
+        embed = discord.Embed(
+            title=f"⚖️ Neuer Entbannungsantrag: {user.name}",
+            color=COLOR_PRIMARY,
+            timestamp=datetime.now()
+        )
+        embed.add_field(name="👤 Discord Name", value=f"{user.mention} (`{user.name}` | ID: `{user.id}`)", inline=True)
+        embed.add_field(name="🎮 Ingame-Name & Rang", value=self.ingame_name.value, inline=True)
+        embed.add_field(name="⏰ Uhrzeit Wann er den Entbannungantrag gestellt hat", value=f"<t:{now_ts}:F> (<t:{now_ts}:R>)", inline=False)
+        embed.add_field(name="🔨 Grund für den Bann", value=f"`{ban_reason}`", inline=True)
+        embed.add_field(name="🛡️ Gebannt von", value=f"`{banned_by}`", inline=True)
+
+        if self.appeal_notes.value:
+            embed.add_field(name="📝 Anmerkung des Spielers", value=self.appeal_notes.value[:1024], inline=False)
+
+        embed.add_field(
+            name="📋 Google Formular Antworten",
+            value=f"[Hier im Google Formular prüfen]({ENTBANNUNGSANTRAG_URL})",
+            inline=False
+        )
+        if user.display_avatar:
+            embed.set_thumbnail(url=user.display_avatar.url)
+        embed.set_footer(text=f"ROA Moderation • User-ID: {user.id} • {DEV_FOOTER}")
+
+        # Post im Forum-Kanal (#entbannungsantrag)
+        channel = self.bot.get_channel(CHANNEL_ID_ENTBANNUNGSANTRAG)
+        if not channel:
+            for g in self.bot.guilds:
+                channel = g.get_channel(CHANNEL_ID_ENTBANNUNGSANTRAG)
+                if channel:
+                    break
+
+        if channel:
+            try:
+                ping_str = f"🔔 <@&{ROLE_ID_TEAM_LEITUNG}> Ein neuer Entbannungsantrag wurde eingereicht!"
+                if isinstance(channel, discord.ForumChannel):
+                    await channel.create_thread(
+                        name=f"Entbannung: {user.name[:45]}",
+                        content=ping_str,
+                        embed=embed
+                    )
+                else:
+                    await channel.send(content=ping_str, embed=embed)
+                logger.info(f"Entbannungsantrag-Forum-Post für {user} ({user.id}) erfolgreich erstellt.")
+            except Exception as e:
+                logger.error(f"Fehler beim Erstellen des Entbannungs-Posts: {e}", exc_info=True)
+        else:
+            logger.error(f"Kanal #entbannungsantrag ({CHANNEL_ID_ENTBANNUNGSANTRAG}) nicht gefunden!")
+
+        await interaction.followup.send(
+            "✅ **Vielen Dank!** Deine Meldung wurde erfolgreich an die Republic of Aurek Teamleitung übermittelt.\n"
+            "Dein Antrag wird im Google-Formular geprüft.",
+            ephemeral=True
+        )
+
+
+class BanAppealDMView(ui.View):
+    def __init__(self, bot: commands.Bot, db: Database):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.db = db
+
+        self.add_item(ui.Button(
+            label="Google Formular öffnen",
+            style=discord.ButtonStyle.link,
+            url=ENTBANNUNGSANTRAG_URL,
+            emoji="📝"
+        ))
+
+    @ui.button(
+        label="Ich habe den Antrag eingereicht",
+        style=discord.ButtonStyle.success,
+        emoji="📨",
+        custom_id="btn_ban_appeal_notify"
+    )
+    async def btn_notify(self, interaction: discord.Interaction, button: ui.Button):
+        # Öffne Modal zur Erfassung der Angaben
+        modal = BanAppealModal(self.bot, self.db)
+        await interaction.response.send_modal(modal)
+
+
 class Logs(commands.Cog):
     def __init__(self, bot: commands.Bot, db: Database):
         self.bot = bot
         self.db = db
+
+    async def cog_load(self):
+        self.bot.add_view(BanAppealDMView(self.bot, self.db))
 
     async def _get_log_channel(self, guild: discord.Guild) -> Optional[discord.TextChannel]:
         """Ermittelt den konfigurierten Server-Logs-Kanal"""
@@ -543,33 +667,75 @@ class Logs(commands.Cog):
     @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
         log_chan = await self._get_log_channel(guild)
-        if not log_chan:
-            return
 
         actor, reason = await self._get_audit_actor(guild, discord.AuditLogAction.ban, user.id)
         actor_str = f"{actor.mention} (`{actor.name}` | ID: `{actor.id}`)" if actor else "*Unbekannt*"
+        reason_str = reason or "*Kein Grund im Audit-Log hinterlegt*"
+
+        # 1. In DB für Entbannungsantrag vermerken
+        await self.db.save_ban_record(
+            user_id=user.id,
+            guild_id=guild.id,
+            ban_reason=reason_str,
+            banned_by_id=actor.id if actor else None,
+            banned_by_name=str(actor) if actor else "Server-Team"
+        )
 
         now_ts = int(datetime.now().timestamp())
-        embed = discord.Embed(
-            title=f"🔨 Nutzer gebannt: {user.name}",
-            color=COLOR_DANGER,
-            timestamp=datetime.now()
-        )
-        embed.add_field(name="👤 Gebannt von", value=actor_str, inline=True)
-        embed.add_field(name="⏰ Zeitpunkt", value=f"<t:{now_ts}:F> (<t:{now_ts}:R>)", inline=True)
-        embed.add_field(name="🔨 Nutzer", value=f"{user.mention} (`{user.id}`)", inline=True)
 
-        if reason:
-            embed.add_field(name="📝 Begründung", value=reason, inline=False)
-
-        if user.display_avatar:
-            embed.set_thumbnail(url=user.display_avatar.url)
-        embed.set_footer(text=f"User-ID: {user.id} • {DEV_FOOTER}")
-
+        # 2. DM an den gebannten Nutzer mit Google Formular & Button senden
+        dm_sent = False
         try:
-            await log_chan.send(embed=embed)
-        except Exception:
-            pass
+            dm_embed = discord.Embed(
+                title="⚖️ Republic of Aurek — Bann-Mitteilung",
+                description=(
+                    f"Hallo **{user.name}**,\n\n"
+                    f"du wurdest vom **Republic of Aurek** Community-Server gebannt.\n\n"
+                    f"**Grund:**\n`{reason_str}`\n\n"
+                    f"**Gebannt von:** {actor.name if actor else 'Server-Team'}\n"
+                    f"**Zeitpunkt:** <t:{now_ts}:F>\n\n"
+                    f"═══════════════════════════════════\n"
+                    f"📌 **Möglichkeit zur Entbannung:**\n"
+                    f"Falls du der Meinung bist, dass dieser Bann ungerechtfertigt war, oder du dich entschuldigen und eine zweite Chance erhalten möchtest, kannst du einen offiziellen **Entbannungsantrag** stellen.\n\n"
+                    f"1️⃣ Klicke unten auf **„📝 Google Formular öffnen“** und fülle das Formular wahrheitsgemäß aus.\n"
+                    f"2️⃣ Klicke danach auf **„📨 Ich habe den Antrag eingereicht“**, damit die Teamleitung sofort benachrichtigt wird!"
+                ),
+                color=COLOR_DANGER,
+                timestamp=datetime.now()
+            )
+            dm_embed.set_footer(text=f"ROA Community • {DEV_FOOTER}")
+            view = BanAppealDMView(self.bot, self.db)
+            await user.send(embed=dm_embed, view=view)
+            dm_sent = True
+            logger.info(f"Entbannungsantrag-DM erfolgreich an {user} ({user.id}) gesendet.")
+        except Exception as e:
+            logger.warning(f"Konnte Bann-DM nicht an {user} ({user.id}) senden: {e}")
+
+        # 3. Server-Log senden
+        if log_chan:
+            embed = discord.Embed(
+                title=f"🔨 Nutzer gebannt: {user.name}",
+                color=COLOR_DANGER,
+                timestamp=datetime.now()
+            )
+            embed.add_field(name="👤 Gebannt von", value=actor_str, inline=True)
+            embed.add_field(name="⏰ Zeitpunkt", value=f"<t:{now_ts}:F> (<t:{now_ts}:R>)", inline=True)
+            embed.add_field(name="🔨 Nutzer", value=f"{user.mention} (`{user.id}`)", inline=True)
+
+            if reason:
+                embed.add_field(name="📝 Begründung", value=reason, inline=False)
+
+            dm_status_str = "✅ Zugestellt mit Link zum Entbannungsantrag" if dm_sent else "❌ Nicht zugestellt (DMs geschlossen)"
+            embed.add_field(name="📬 DM-Benachrichtigung", value=dm_status_str, inline=True)
+
+            if user.display_avatar:
+                embed.set_thumbnail(url=user.display_avatar.url)
+            embed.set_footer(text=f"User-ID: {user.id} • {DEV_FOOTER}")
+
+            try:
+                await log_chan.send(embed=embed)
+            except Exception:
+                pass
 
     @commands.Cog.listener()
     async def on_member_unban(self, guild: discord.Guild, user: discord.User):

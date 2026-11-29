@@ -203,6 +203,22 @@ class Database:
                 )
             """)
 
+            # 7. Entbannungsanträge & Bans
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS ban_appeals (
+                    user_id INTEGER PRIMARY KEY,
+                    guild_id INTEGER,
+                    ban_reason TEXT,
+                    banned_by_id INTEGER,
+                    banned_by_name TEXT,
+                    banned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    appeal_submitted INTEGER DEFAULT 0,
+                    appeal_at TIMESTAMP,
+                    ingame_name TEXT,
+                    appeal_notes TEXT
+                )
+            """)
+
             await db.commit()
             logger.info("Datenbank erfolgreich initialisiert (%s)", self.db_path)
 
@@ -445,6 +461,42 @@ class Database:
             cursor = await db.execute("SELECT * FROM ticket_skin_config WHERE channel_id = ?", (channel_id,))
             row = await cursor.fetchone()
             return dict(row) if row else {}
+
+    # ==========================
+    # BAN APPEALS / ENTBANNUNG
+    # ==========================
+    async def save_ban_record(self, user_id: int, guild_id: int, ban_reason: Optional[str] = None, banned_by_id: Optional[int] = None, banned_by_name: Optional[str] = None):
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                INSERT INTO ban_appeals (user_id, guild_id, ban_reason, banned_by_id, banned_by_name)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    guild_id = excluded.guild_id,
+                    ban_reason = excluded.ban_reason,
+                    banned_by_id = excluded.banned_by_id,
+                    banned_by_name = excluded.banned_by_name,
+                    banned_at = CURRENT_TIMESTAMP
+            """, (user_id, guild_id, ban_reason, banned_by_id, banned_by_name))
+            await db.commit()
+
+    async def get_ban_record(self, user_id: int) -> Optional[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("SELECT * FROM ban_appeals WHERE user_id = ?", (user_id,))
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+    async def set_appeal_submitted(self, user_id: int, ingame_name: str, notes: str):
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                UPDATE ban_appeals
+                SET appeal_submitted = 1,
+                    appeal_at = CURRENT_TIMESTAMP,
+                    ingame_name = ?,
+                    appeal_notes = ?
+                WHERE user_id = ?
+            """, (ingame_name, notes, user_id))
+            await db.commit()
 
     # ==========================
     # TEMP VOICE CHANNELS

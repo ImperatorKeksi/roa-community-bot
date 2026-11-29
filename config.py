@@ -124,6 +124,10 @@ ROLE_ID_FRAKTIONSVERWALTUNG = 1576583462062653630 # Republic of Aurek: Fraktionv
 ROLE_ID_DISCORD_DEVELOPER = 1576577383157338173   # Republic of Aurek: Discord Developer
 USER_ID_ALDARKVIKEX = 544854096692379658         # Zuständig für Custom Skins (@AlDarkVikex)
 
+# Entbannungssystem
+CHANNEL_ID_ENTBANNUNGSANTRAG = 1576530835971244163  # Forum-Kanal #entbannungsantrag (Team Bereich)
+ENTBANNUNGSANTRAG_URL = "https://forms.gle/FRhnnPz5FkKGMPx89"  # Google Formular für Entbannungsanträge
+
 # Spezifische Einheiten-Rollen (Leiter & Stellv.)
 UNIT_ROLES = {
     "605th": {"leiter": 1576583801692225627, "stellv": 1576583934077042900, "name": "605th Bataillon"},

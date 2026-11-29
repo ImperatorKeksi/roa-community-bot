@@ -23,6 +23,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands, ui
 import logging
+import asyncio
 from typing import Optional, List
 from datetime import datetime
 import io
@@ -434,11 +435,9 @@ class BaseTicketModal(ui.Modal):
             members_to_ping = []
 
             if self.ticket_type == "support":
-                # User: "bei den Support-Tickets soll einfach das gesamte Team markiert werden"
+                # User: "Und hier bitte einfach nur den User-Ping und das Team, nicht Support oder so."
                 r_team = guild.get_role(ROLE_ID_TEAM)
                 if r_team: roles_to_ping.append(r_team)
-                r_sup = guild.get_role(ROLE_ID_SUPPORT)
-                if r_sup and r_sup not in roles_to_ping: roles_to_ping.append(r_sup)
 
             elif self.ticket_type in ["team", "bauteam", "eventteam"]:
                 # User: "Bei Bewerbungen soll bitte also Team Bewerbung Eventteam und Bauteam die Teamleitung und Leitung und stellvertretende Leitung markiert werden"
@@ -786,11 +785,12 @@ async def execute_ticket_close(
 
     # 5. In DB löschen und Channel löschen
     await db.delete_ticket(channel.id)
-    await asyncio.sleep(1)
+    await asyncio.sleep(1.5)
     try:
         await channel.delete(reason=f"Ticket geschlossen von {closer}: {close_reason}")
-    except Exception:
-        pass
+        logger.info(f"Ticket-Kanal #{channel.name} ({channel.id}) erfolgreich gelöscht.")
+    except Exception as e:
+        logger.error(f"Fehler beim Löschen des Ticket-Kanals #{channel.name}: {e}")
 
 
 class TicketCloseConfirmView(ui.View):
@@ -829,8 +829,21 @@ class TicketCloseConfirmView(ui.View):
             )
             return
 
-        button.disabled = True
-        await interaction.response.send_message(f"✅ Schließung durch {interaction.user.mention} bestätigt. Ticket wird archiviert...")
+        if interaction.user.id == self.creator_id:
+            await interaction.response.send_message(
+                "❌ Du bist der Ticket-Ersteller. Ein anderes Teammitglied / der zuständige Bearbeiter muss deine Schließungs-Anfrage bestätigen!",
+                ephemeral=True
+            )
+            return
+
+        for child in self.children:
+            child.disabled = True
+        try:
+            await interaction.message.edit(view=self)
+        except Exception:
+            pass
+
+        await interaction.response.send_message(f"✅ Schließung durch {interaction.user.mention} bestätigt. Ticket wird archiviert und gelöscht...")
         await execute_ticket_close(
             self.bot,
             self.db,
@@ -1063,9 +1076,8 @@ class TicketControlView(ui.View):
     async def close_ticket(self, interaction: discord.Interaction, button: ui.Button):
         ticket = await self.db.get_ticket(interaction.channel_id)
         creator_id = ticket["user_id"] if ticket else interaction.user.id
-        is_staff = await self._is_staff_or_admin(interaction)
-
-        is_user_request = (interaction.user.id == creator_id and not is_staff)
+        # Wenn der Klickende der Ersteller dieses Tickets ist, muss das Team/die Teamleitung die Schließung bestätigen!
+        is_user_request = (interaction.user.id == creator_id)
         modal = CloseReasonModal(self.bot, self.db, creator_id, is_user_request=is_user_request)
         await interaction.response.send_modal(modal)
 
@@ -1268,7 +1280,7 @@ class SkinStepConfiguratorView(ui.View):
         )
         deliver_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
 
-        await interaction.channel.send(content=f"<@{USER_ID_ALDARKVIKEX}>", embed=deliver_embed, files=files_to_send)
+        await interaction.channel.send(content=interaction.user.mention, embed=deliver_embed, files=files_to_send)
 
 
 # ==========================================

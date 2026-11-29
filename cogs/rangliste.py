@@ -72,6 +72,17 @@ class Rangliste(commands.Cog):
             )
             embed.set_footer(text=f"ROA Rangordnung • Wechselt alle 3 Min. • {DEV_FOOTER}")
 
+        # Befehle zur Rangliste
+        embed.add_field(
+            name="⚙️ Befehle & Steuerung",
+            value=(
+                "• `/rangliste pause [grund]` — Blendet die Liste für Tryouts/Events aus (Prüfungsmodus)\n"
+                "• `/rangliste resume` — Blendet die Rangstruktur wieder ein & rotiert\n"
+                "• `/rangliste pin [fraktion]` — Fixiert ein bestimmtes Einheiten-Embed dauerhaft"
+            ),
+            inline=False
+        )
+
         # Entwickler-Attribution mit interaktivem Mention-Tag
         embed.add_field(
             name="🛠️ Entwicklung",
