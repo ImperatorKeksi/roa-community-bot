@@ -19,7 +19,7 @@ LIZENZ:         Open-Source (MIT)
 
 import discord
 from discord.ext import commands
-from discord import app_commands
+from discord import app_commands, ui
 import logging
 import os
 import shutil
@@ -462,6 +462,87 @@ class Admin(commands.Cog):
             logger.warning(f"Konnte DM nicht vor Bann an {member} senden: {e}")
 
         # Mitglied bannen
+        try:
+            await member.ban(reason=f"{grund} (Gebannt von {interaction.user})")
+            dm_hint = " und die Entbannungs-DM wurde erfolgreich zugestellt." if dm_sent else ", aber DMs konnten nicht zugestellt werden (DMs blockiert)."
+            await interaction.followup.send(f"✅ **{member}** (`{member.id}`) wurde erfolgreich gebannt{dm_hint}", ephemeral=True)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Fehler beim Bannen von {member}: {e}", ephemeral=True)
+
+    @app_commands.context_menu(name="🔨 Bannen (mit DM)")
+    @app_commands.default_permissions(ban_members=True)
+    async def context_ban_user(self, interaction: discord.Interaction, member: discord.Member):
+        if member.top_role >= interaction.user.top_role and interaction.guild.owner_id != interaction.user.id:
+            await interaction.response.send_message("❌ Du kannst diesen Nutzer nicht bannen (Rollenhierarchie).", ephemeral=True)
+            return
+        if member.id == self.bot.user.id:
+            await interaction.response.send_message("❌ Der Bot kann sich nicht selbst bannen.", ephemeral=True)
+            return
+
+        modal = ContextBanModal(self.bot, self.db, member)
+        await interaction.response.send_modal(modal)
+
+
+class ContextBanModal(ui.Modal, title="Nutzer bannen & DM senden"):
+    grund = ui.TextInput(
+        label="Grund für den Bann",
+        placeholder="z. B. Trolling, Beleidigung, Verstoß gegen Regeln...",
+        style=discord.TextStyle.paragraph,
+        min_length=3,
+        max_length=500,
+        required=True
+    )
+
+    def __init__(self, bot: commands.Bot, db: Database, target_member: discord.Member):
+        super().__init__()
+        self.bot = bot
+        self.db = db
+        self.target_member = target_member
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        member = self.target_member
+        grund = self.grund.value
+
+        now_ts = int(datetime.now().timestamp())
+        # 1. In DB speichern
+        await self.db.save_ban_record(
+            user_id=member.id,
+            guild_id=interaction.guild_id,
+            ban_reason=grund,
+            banned_by_id=interaction.user.id,
+            banned_by_name=str(interaction.user)
+        )
+
+        # 2. DM vor dem Bann senden (garantiert Zustellung solange der Nutzer auf dem Server ist)
+        from cogs.logs import BanAppealDMView
+        dm_sent = False
+        try:
+            dm_embed = discord.Embed(
+                title="⚖️ Republic of Aurek — Bann-Mitteilung",
+                description=(
+                    f"Hallo **{member.name}**,\n\n"
+                    f"du wurdest vom **Republic of Aurek** Community-Server gebannt.\n\n"
+                    f"**Grund:**\n`{grund}`\n\n"
+                    f"**Gebannt von:** {interaction.user.mention}\n"
+                    f"**Zeitpunkt:** <t:{now_ts}:F>\n\n"
+                    f"═══════════════════════════════════\n"
+                    f"📌 **Möglichkeit zur Entbannung:**\n"
+                    f"Falls du der Meinung bist, dass dieser Bann ungerechtfertigt war, oder du dich entschuldigen und eine zweite Chance erhalten möchtest, kannst du einen offiziellen **Entbannungsantrag** stellen.\n\n"
+                    f"1️⃣ Klicke unten auf **„📝 Google Formular öffnen“** und fülle das Formular wahrheitsgemäß aus.\n"
+                    f"2️⃣ Klicke danach auf **„📨 Ich habe den Antrag eingereicht“**, damit die Teamleitung sofort benachrichtigt wird!"
+                ),
+                color=COLOR_DANGER,
+                timestamp=datetime.now()
+            )
+            dm_embed.set_footer(text=f"ROA Community • {DEV_FOOTER}")
+            view = BanAppealDMView(self.bot, self.db)
+            await member.send(embed=dm_embed, view=view)
+            dm_sent = True
+        except Exception as e:
+            logger.warning(f"Konnte DM nicht vor Bann an {member} senden: {e}")
+
+        # 3. Mitglied bannen
         try:
             await member.ban(reason=f"{grund} (Gebannt von {interaction.user})")
             dm_hint = " und die Entbannungs-DM wurde erfolgreich zugestellt." if dm_sent else ", aber DMs konnten nicht zugestellt werden (DMs blockiert)."

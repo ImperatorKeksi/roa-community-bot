@@ -5,95 +5,131 @@
 [![Discord ID](https://img.shields.io/badge/Discord%20ID-660922908427812885-purple?style=for-the-badge)](https://discord.com)
 [![Server](https://img.shields.io/badge/Server-Republic%20of%20Aurek%20Community-orange?style=for-the-badge)](https://discord.gg/akJ2qWy65)
 [![GitHub](https://img.shields.io/badge/Repository-ImperatorKeksi%2Froa--community--bot-green?style=for-the-badge)](https://github.com/ImperatorKeksi/roa-community-bot)
+[![Lizenz](https://img.shields.io/badge/Lizenz-MIT-yellow?style=for-the-badge)](LICENSE)
 
 Der offizielle All-in-One Discord-Bot für die **Republic of Aurek Community (Star Wars GAR Roleplay)**.  
-Entwickelt und programmiert von **Imperator Keksi (Nico)** in **Python (discord.py)** mit asynchroner **SQLite-Datenbank (aiosqlite)**, optimiert für den Betrieb auf Proxmox VE (LXC-Container `111 - discord-bots`).
+Entwickelt von **Imperator Keksi (Nico)** in **Python (discord.py)** mit asynchroner **SQLite-Datenbank (aiosqlite)**, optimiert für den stabilen 24/7-Betrieb auf Proxmox VE (LXC-Container `111 - discord-bots`).
 
-> 👋 **Nico \| IT-Systemelektroniker**  
+> 👋 **Nico | IT-Systemelektroniker**  
 > 💻 **Entwickler & Gamer**  
-> 🌍 **Open Source \| Wissen wächst, wenn man es teilt. 🍪**  
+> 🌍 **Open Source | Wissen wächst, wenn man es teilt. 🍪**  
 > 🔗 **Portfolio:** [guns.lol/imperatorkeksi](https://guns.lol/imperatorkeksi)
 
 ---
 
-## 🌟 Kernfunktionen
+## 🛡️ Datenschutz & Open-Source-Philosophie
 
-0. **📖 Interaktives Hauptmenü & Open-Source Transparenz**
-   - `/help` – Öffnet das interaktive Menü mit Dropdown-Auswahl aller Module, Berechtigungen und Syntax.
-   - `/aurek` – Schnellstatus zu System-Latenz und Server-Anbindung.
-   - `/github` (oder `/source`) – Öffnet das offizielle GitHub-Repository: [ImperatorKeksi/roa-community-bot](https://github.com/ImperatorKeksi/roa-community-bot).
+### 1. 100% Transparenz & Lokale Datenspeicherung
+* **Keine Cloud-Dienste / Kein Tracking:** Alle Daten (Ticket-Einträge, Einstellungen, Roster, Geburtstage) verbleiben ausschließlich in einer lokalen SQLite-Datei (`data/roa_community.db`) auf unserem eigenen Proxmox-Server.
+* **Keine Weitergabe:** Es werden keinerlei Benutzerdaten an externe Dritte übermittelt.
+* **Vollständige Einsicht:** Durch den offenen Quellcode kann jedes Community-Mitglied genau prüfen, welche Befehle welche Daten verarbeiten.
 
-1. **✨ 3-Minuten Ranglisten-Rotation (STAR WARS GAR)**
-   - Wechselt alle 3 Minuten automatisch zwischen:
-     - ⚪ **Jedi-Orden**
-     - ⚔️ **Militär (GAR / Klonkrieger)**
-     - ⚓ **Republic Navy**
-     - 🛡️ **Senat Commando**
-   - **Tryout (TO)-Modus:**
-     - `/rangliste pause [grund]` – Friert das Embed sofort ein
-     - `/rangliste resume` – Setzt die 3-Minuten-Rotation fort
-     - `/rangliste pin [fraktion]` – Fixiert das Embed dauerhaft auf einer Fraktion (z. B. während Rekrutierungen)
-
-2. **🛡️ Einheiten-System (`/einheitsetzen`)**
-   - `/einheitsetzen einheit:[Name] position:[Position] dc_name:[@User] ic_name:[IC]`
-   - `/einheitentfernen einheit:[Name] dc_name:[@User]`
-   - `/einheiten setup channel:[#channel] einheit:[Name/ALL]` – Erstellt ein Live-Roster-Embed, das sich bei jeder Änderung automatisch aktualisiert!
-
-3. **🎫 Enterprise Ticket- & Bewerbungssystem**
-   - Eröffnung **nur mit Begründungs-Pflicht via Modal** (keine leeren Spaß-Tickets mehr).
-   - Kategorien: Allgemeiner Support, Bewerbung Server-Team, Bau-Team, Event-Team, Custom Skin Ticket.
-   - **Granulare Ping-Rollen:** Mit `/tickets role [kategorie] [rolle]` legst du direkt im Discord fest, welches Team (z. B. Custom Skin Designer, Bau-Leitung etc.) beim Eröffnen gepingt wird und Zugriff erhält.
-   - **Interaktive Steuerung im Ticket:**
-     - `[ ✋ Übernehmen ]` – Weist den Bearbeiter zu und sperrt Mehrfachbearbeitung.
-     - `[ 🔄 Weiterleiten ]` – Überträgt das Ticket per Dropdown an eine andere Abteilung und benachrichtigt diese.
-     - `[ ➕ User hinzufügen ]` – Fügt weitere Personen (Zeugen, Betroffene) zum Ticket-Kanal hinzu.
-     - `[ 🔒 Schließen ]` – Schließt das Ticket mit **Pflicht-Begründungs-Modal**.
-   - **1 bis 10 Sterne Kundenbewertung:**
-     - User erhält nach Schließung ein 1-10 Sterne Bewertungsmenü mit Feedback-Begründung.
-     - Vollständiges Transkript (.txt) und Bewertungsprotokoll in `#ticket-logs` / `#bewertungen`.
-
-4. **🎂 Geburtstagssystem (Live-Board & Rollenvergabe)**
-   - Jeder Spieler kann seinen Ehrentag eintragen: `/geburtstag eintragen [tag] [monat] [jahr:optional]`.
-   - `/setup_geburtstag channel [channel] [rolle:optional]` erstellt ein Live-Geburtstags-Embed, das sich automatisch aktualisiert.
-   - Am Geburtstag wird dem Spieler im Kanal feierlich gratuliert und er erhält für 24 Stunden automatisch die Server-Geburtstagsrolle.
-
-5. **🔊 Dynamic Voice ("Das Talk / Join-to-Create")**
-   - User tritt dem Kanal `➕ Talk erstellen` bei.
-   - Bot erstellt automatisch einen temporären Kanal `🔊 Talk von [Name]` und verschiebt den User.
-   - Sobald der Kanal wieder leer ist, wird er rückstandslos gelöscht.
-
-5. **🔢 Zahlenspiel ("#zahlenspiel")**
-   - Zählt der Reihe nach hoch (1, 2, 3...).
-   - Bot reagiert mit ✅ auf jede richtige Zahl.
-   - Verhindert Mehrfachzählen durch denselben User.
-   - Bei Fehlern: ❌ Reaktion, Auswertung des Highscores und automatischer Neustart bei 1.
-
-6. **👋 Willkommen & Abschied**
-   - Vollständig über `/setup welcome` und `/setup leave` im Discord konfigurierbar (kein Bearbeiten von Config-Dateien erforderlich).
-
-7. **💾 Automatische & Manuelle Backups**
-   - `/backup create` – Erstellt sofort ein SQLite-Backup und sendet die `.db`-Datei direkt als Anhang im Discord.
-   - `/backup list` – Zeigt alle bisherigen Sicherungen.
+### 2. Open-Source-Kultur & Respekt
+Dieser Bot ist unter der **MIT-Lizenz** freigegeben. Der Code darf gerne studiert werden, um eigene Kenntnisse in Python und discord.py aufzubauen oder Ideen für eigene Community-Projekte zu gewinnen.
+> ⚠️ **Wichtiger Grundsatz:**  
+> Open Source lebt von Ehrlichkeit und gegenseitigem Respekt. Wenn du Code aus diesem Projekt verwendest, gib bitte die entsprechenden Credits an **Imperator Keksi**. Sich fremde Arbeit anzueignen und als eigene Neuschöpfung auszugeben, widerspricht dem Geist von Open Source.
 
 ---
 
-## 🚀 Installation & Betrieb auf Proxmox LXC 111
+## 🌟 Hauptfunktionen im Detail
 
-Der Bot ist für den PM2-Prozessmanager im Container `111 (discord-bots)` vorkonfiguriert:
+### 1. 🎫 Enterprise Ticket- & Bewerbungszentrum
+* **Begründungspflicht:** Jede Ticketeröffnung erfolgt strukturiert über Discord Modals (Thema & Begründung).
+* **Kategorien:**
+  * 🎫 **Allgemeiner Support** (Pingt das Team)
+  * 🛡️ **Bewerbung Server-Team** (Pingt Teamleitung & Leitung)
+  * 🎖️ **Bewerbung Einheit** (EL / Stellv. mit dynamischen Einheiten-Rollen)
+  * 🔨 **Bewerbung Bau-Team**
+  * 🎭 **Bewerbung Event-Team**
+  * 🎨 **Custom Skin Ticket** (Gezielter Ping nur an Ersteller & `@AlDarkVikex`)
+* **Custom Skin Konfigurator:**
+  * Schritt-für-Schritt Dropdown für Rüstungsmodelle (Phase 2, ARC, ARF, Pilot).
+  * Einfache Ja/Nein-Auswahl für Rüstungs-Attachments.
+  * Automatische und persistente Bereitstellung der passenden Bildvorlagen und Einheiten-HEX-Farbtabellen im Chat.
+* **Schließungsschutz & Bestätigung:**
+  * Möchte der Ticket-Ersteller schließen, postet der Bot eine Bestätigungs-Anfrage. Nur autorisierte Teammitglieder können die Schließung final genehmigen.
+  * Teammitglieder können Tickets direkt mit Pflichtbegründung schließen.
+* **1 bis 10 Sterne Feedback-System:**
+  * Der Ersteller erhält nach Schließung eine interaktive Bewertungskarte per Direktnachricht.
+  * Vollständiges, interaktives **HTML-Transkript** (im Discord Dark Theme) wird im Archivkanal gespeichert.
+* **Selbstheilender Cleanup:**
+  * Gelöschte Kanäle werden sofort aus der Datenbank bereinigt, damit niemand bei *„Bereits 3 offene Tickets“* hängen bleibt.
+
+### 2. 🔊 Dynamisches Temp-Voice System (`join-to-create`)
+* Betreten von `🔊・join-to-create` erstellt sofort einen privaten Kanal (`🔊 Talk von [Name]`) und verschiebt den Nutzer.
+* **Interaktives Chat-Bedienfeld:**
+  * 🔒 **Sperren / Entsperren:** Nur noch geladene Gäste dürfen beitreten.
+  * 👁️ **Verstecken / Anzeigen:** Kanal wird für Unbefugte unsichtbar.
+  * ✏️ **Umbenennen:** Eigener Talk-Name via Eingabefeld.
+  * 👥 **User-Limit:** Begrenzung von 0 bis 99 Spielern.
+  * 👑 **Rechteübertragung & Kicken:** Einfaches Verwalten unerwünschter Besucher.
+* **Auto-Delete:** Sobald alle Teilnehmer den Kanal verlassen, wird er automatisch gelöscht.
+
+### 3. 📊 Live-Rangordnung & Tryout-Prüfungsmodus (`/rangliste`)
+* Rotiert automatisch alle 3 Minuten durch die offiziellen Rangstrukturen aller Einheiten & Fraktionen (Jedi, GAR Klonkrieger, Republic Navy, Senat Commandos).
+* **Prüfungsmodus (`/rangliste pause [grund]`):**
+  * Blendet die Ränge während Rekrutierungen/Tryouts aus und zeigt eine Star-Wars-konforme Meldung, um Spicken zu verhindern.
+  * `/rangliste resume` blendet die Struktur wieder ein und startet die Rotation.
+  * `/rangliste pin [fraktion]` fixiert dauerhaft eine bestimmte Fraktion.
+
+### 4. ⚖️ Entbannungsantrag & Google Forms Integration
+* Wird ein Spieler vom Server gebannt (per Discord-Rechtsklick oder über `/ban`), sendet der Bot ihm automatisch eine DM mit Bann-Grund, Moderator und zwei Buttons:
+  1. `[ 📝 Google Formular öffnen ]` (Link zum Google Formular)
+  2. `[ 📨 Ich habe den Antrag eingereicht ]`
+* Der Spieler kann Ingame-Name und eine Stellungnahme eingeben.
+* Der Bot erstellt automatisch einen strukturierten Thread im internen Forum-Kanal `#entbannungsantrag` und markiert die Teamleitung.
+
+### 5. 🛡️ Detaillierte Server-Audit-Logs (`#server-logs`)
+* Protokolliert live alle Ereignisse direkt über den Discord Audit-Log:
+  * Gelöschte und bearbeitete Nachrichten (mit Vorher-Nachher-Vergleich).
+  * Kanal-Erstellung, -Bearbeitung und -Löschung mit verantwortlichem Moderator.
+  * Rollen-Zuweisungen und Änderungen.
+  * Kicks, Bans und Unbans mit genauen Zeitstempeln `<t:timestamp:F>`.
+
+### 6. 🎮 Community & Spiele
+* **Zahlenspiel (`#zahlenspiel`):** Gemeinsames Hochzählen mit Schummel-Schutz und automatischem Highscore-Tracking.
+* **Geburtstagssystem (`/geburtstag`):** Automatisches Gratulieren und temporäre Geburtstagsrolle für 24 Stunden.
+* **Einheiten-Roster (`/einheiten`):** Automatische Übersichtstabellen für Einheitsleitungen und Mitglieder.
+
+---
+
+## 🛠️ Technologie-Stack
+
+* **Sprache:** Python 3.11+
+* **Framework:** `discord.py` (v2.4+)
+* **Datenbank:** `aiosqlite` (Asynchrones SQLite mit WAL-Journaling)
+* **Hosting:** Proxmox VE 8.x / Ubuntu LXC-Container `111 (discord-bots)`
+* **Prozess-Manager:** PM2 (Node.js Process Manager)
+
+---
+
+## 🚀 Installation & Betrieb
 
 ```bash
-# In das Bot-Verzeichnis wechseln
+# 1. Repository klonen
+git clone https://github.com/ImperatorKeksi/roa-community-bot.git /opt/bots/roa-community-bot
 cd /opt/bots/roa-community-bot
 
-# Token in .env eintragen
+# 2. Python Virtual Environment aktivieren & Pakete installieren
+source /opt/bots/python-env/bin/activate
+pip install -r requirements.txt
+
+# 3. Konfiguration einrichten (.env)
+cp .env.example .env
 nano .env
 
-# Mit PM2 starten
-pm2 start ecosystem.config.js
+# 4. Mit PM2 starten
+pm2 start main.py --name "roa-community-bot" --interpreter /opt/bots/python-env/bin/python3
 pm2 save
 ```
 
-### Nützliche Befehle:
-* Live-Logs ansehen: `pm2 logs roa-community-bot`
-* Neustart: `pm2 restart roa-community-bot`
-* Status: `pm2 status`
+---
+
+## 👤 Entwickler & Kontakt
+
+* **Entwickler:** Imperator Keksi (Nico)
+* **Discord:** `<@660922908427812885>`
+* **Webseite:** [guns.lol/imperatorkeksi](https://guns.lol/imperatorkeksi)
+* **Projekt-Lizenz:** MIT License
+
+*Republic of Aurek Community • 2026*
