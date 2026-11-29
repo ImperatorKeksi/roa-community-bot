@@ -459,8 +459,7 @@ class Admin(commands.Cog):
                     f"═══════════════════════════════════\n"
                     f"📌 **Möglichkeit zur Entbannung:**\n"
                     f"Falls du der Meinung bist, dass dieser Bann ungerechtfertigt war, oder du dich entschuldigen und eine zweite Chance erhalten möchtest, kannst du einen offiziellen **Entbannungsantrag** stellen.\n\n"
-                    f"1️⃣ Klicke unten auf **„📝 Google Formular öffnen“** und fülle das Formular wahrheitsgemäß aus.\n"
-                    f"2️⃣ Klicke danach auf **„📨 Ich habe den Antrag eingereicht“**, damit die Teamleitung sofort benachrichtigt wird!"
+                    f"Klicke unten auf **„📝 Google Formular öffnen“** und fülle den Antrag wahrheitsgemäß aus. Die Republic of Aurek Teamleitung prüft alle eingegangenen Anträge sorgfältig!"
                 ),
                 color=COLOR_DANGER,
                 timestamp=datetime.now()
@@ -538,8 +537,7 @@ class ContextBanModal(ui.Modal, title="Nutzer bannen & DM senden"):
                     f"═══════════════════════════════════\n"
                     f"📌 **Möglichkeit zur Entbannung:**\n"
                     f"Falls du der Meinung bist, dass dieser Bann ungerechtfertigt war, oder du dich entschuldigen und eine zweite Chance erhalten möchtest, kannst du einen offiziellen **Entbannungsantrag** stellen.\n\n"
-                    f"1️⃣ Klicke unten auf **„📝 Google Formular öffnen“** und fülle das Formular wahrheitsgemäß aus.\n"
-                    f"2️⃣ Klicke danach auf **„📨 Ich habe den Antrag eingereicht“**, damit die Teamleitung sofort benachrichtigt wird!"
+                    f"Klicke unten auf **„📝 Google Formular öffnen“** und fülle den Antrag wahrheitsgemäß aus. Die Republic of Aurek Teamleitung prüft alle eingegangenen Anträge sorgfältig!"
                 ),
                 color=COLOR_DANGER,
                 timestamp=datetime.now()
