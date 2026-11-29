@@ -1338,8 +1338,17 @@ class TicketLauncherView(ui.View):
         self.db = db
 
     async def _check_and_open(self, interaction: discord.Interaction, ticket_type: str):
-        open_count = await self.db.count_open_tickets(interaction.guild_id, interaction.user.id)
-        if open_count >= 3:
+        # 1. Bereinige verwaiste Ticket-Einträge, deren Kanäle im Discord gelöscht wurden
+        user_tickets = await self.db.get_user_tickets(interaction.guild_id, interaction.user.id)
+        valid_tickets = []
+        for t in user_tickets:
+            chan = interaction.guild.get_channel(t["channel_id"])
+            if not chan:
+                await self.db.delete_ticket(t["channel_id"])
+            else:
+                valid_tickets.append(t)
+
+        if len(valid_tickets) >= 3:
             await interaction.response.send_message(
                 "⚠️ Du hast bereits 3 offene Tickets! Bitte schließe zuerst eines deiner bestehenden Tickets, bevor du ein neues erstellst.",
                 ephemeral=True
@@ -1384,6 +1393,15 @@ class Tickets(commands.Cog):
         self.bot.add_view(TicketControlView(self.bot, self.db))
         self.bot.add_view(SkinGalleryView())
         self.bot.add_view(SkinStepConfiguratorView(self.db))
+
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        """Bereinigt Ticket-Einträge aus der Datenbank, wenn ein Kanal im Discord gelöscht wird"""
+        try:
+            await self.db.delete_ticket(channel.id)
+            logger.info(f"Ticket-Kanal #{channel.name} ({channel.id}) gelöscht — Datenbank-Eintrag bereinigt.")
+        except Exception:
+            pass
 
     skin_group = app_commands.Group(name="skin", description="Custom Skin Vorlagen und Einheitenfarben")
 

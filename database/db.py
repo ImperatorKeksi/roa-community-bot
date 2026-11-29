@@ -590,6 +590,17 @@ class Database:
                              (year, user_id, guild_id))
             await db.commit()
 
+    async def get_user_tickets(self, guild_id: int, user_id: int) -> List[Dict[str, Any]]:
+        """Gibt alle aktiven Tickets eines Users zurück"""
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM tickets WHERE guild_id = ? AND user_id = ? AND status != 'closed'",
+                (guild_id, user_id)
+            )
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
     async def count_open_tickets(self, guild_id: int, user_id: int) -> int:
         """Zählt die aktiven Tickets eines Users"""
         async with aiosqlite.connect(self.db_path) as db:
