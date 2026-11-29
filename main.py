@@ -86,6 +86,15 @@ class ROACommunityBot(commands.Bot):
         try:
             synced = await self.tree.sync()
             logger.info(f"Erfolgreich {len(synced)} Slash-Commands global synchronisiert!")
+
+            # Sofort-Sync für alle verbundenen Server (kein Warten auf 1h Discord-Cache)
+            for guild in self.guilds:
+                try:
+                    self.tree.copy_global_to(guild=guild)
+                    synced_guild = await self.tree.sync(guild=guild)
+                    logger.info(f"Erfolgreich {len(synced_guild)} Commands & Context-Menüs sofort für '{guild.name}' synchronisiert!")
+                except Exception as ge:
+                    logger.warning(f"Konnte Guild-Commands für {guild.id} nicht synchronisieren: {ge}")
         except Exception as e:
             logger.error(f"Fehler bei Slash-Command-Synchronisation: {e}")
 
