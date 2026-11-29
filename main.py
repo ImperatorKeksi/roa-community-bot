@@ -77,6 +77,18 @@ class ROACommunityBot(commands.Bot):
                 except Exception as e:
                     logger.error(f"Fehler beim Laden von {cog_name}: {e}", exc_info=True)
 
+        # Persistente BanAppealDMView registrieren
+        try:
+            from cogs.logs import BanAppealDMView
+            self.add_view(BanAppealDMView(self, self.db))
+            logger.info("Persistente BanAppealDMView erfolgreich in setup_hook registriert.")
+        except Exception as e:
+            logger.error(f"Fehler beim Registrieren von BanAppealDMView: {e}")
+
+    async def on_interaction(self, interaction: discord.Interaction):
+        cid = interaction.data.get("custom_id") if interaction.data else None
+        logger.info(f"INTERACTION EVENT: Type={interaction.type}, User={interaction.user} ({interaction.user.id}), CustomID={cid}, Guild={interaction.guild}")
+
     async def on_ready(self):
         """Wird aufgerufen, sobald der Bot online ist und synchronisiert Slash Commands"""
         logger.info(f"Eingeloggt als {self.user} (ID: {self.user.id})")
