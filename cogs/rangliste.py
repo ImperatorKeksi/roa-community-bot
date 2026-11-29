@@ -59,8 +59,7 @@ class Rangliste(commands.Cog):
             value=(
                 "• `/rangliste pause [grund]` — Friert die Liste für Tryouts/Events ein\n"
                 "• `/rangliste resume` — Setzt die 3-Minuten-Rotation fort\n"
-                "• `/rangliste pin [fraktion]` — Fixiert das Embed dauerhaft\n"
-                "• `/rangliste status` — Zeigt den aktuellen Status an"
+                "• `/rangliste pin [fraktion]` — Fixiert das Embed dauerhaft"
             ),
             inline=False
         )

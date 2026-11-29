@@ -21,6 +21,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import logging
+import asyncio
 from typing import Optional, Literal, List, Dict, Any
 from datetime import datetime
 
@@ -93,6 +94,17 @@ class Einheiten(commands.Cog):
     def __init__(self, bot: commands.Bot, db: Database):
         self.bot = bot
         self.db = db
+
+    async def cog_load(self):
+        asyncio.create_task(self._startup_sync())
+
+    async def _startup_sync(self):
+        try:
+            await self.bot.wait_until_ready()
+            for guild in self.bot.guilds:
+                await self.update_all_rosters(guild.id)
+        except Exception as e:
+            logger.error(f"Fehler beim automatischen Roster-Startup-Sync: {e}")
 
     async def update_all_rosters(self, guild_id: int):
         """Aktualisiert alle registrierten Live-Roster-Embeds auf dem Server in Echtzeit"""
@@ -178,9 +190,7 @@ class Einheiten(commands.Cog):
             name="⚙️ Befehle zur Einheitenverwaltung",
             value=(
                 "• `/einheitsetzen [einheit] [position] [status] [dc_name] [ic_name]`\n"
-                "• `/einheitentfernen [einheit] [position]` — Setzt Position auf Frei\n"
-                "• `/einheiten setup [channel]` — Richtet das Live-Panel ein\n"
-                "• `/einheiten status` — Zeigt den aktuellen Roster-Status"
+                "• `/einheitentfernen [einheit] [position]` — Setzt Position auf Frei"
             ),
             inline=False
         )
