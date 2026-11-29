@@ -294,8 +294,27 @@ class TicketControlView(ui.View):
         self.bot = bot
         self.db = db
 
+    async def _is_staff_or_admin(self, interaction: discord.Interaction) -> bool:
+        """Prüft, ob der interagierende User Teammitglied oder Administrator ist"""
+        if interaction.user.guild_permissions.administrator or interaction.user.guild_permissions.manage_channels:
+            return True
+        cfg = await self.db.get_settings(interaction.guild_id)
+        # Alle konfigurierten Support- und Abteilungsrollen abfragen
+        role_keys = ["ticket_support_role_id", "ticket_role_support", "ticket_role_team",
+                     "ticket_role_bauteam", "ticket_role_eventteam", "ticket_role_skin"]
+        user_role_ids = {r.id for r in interaction.user.roles}
+        for k in role_keys:
+            r_id = cfg.get(k)
+            if r_id and r_id in user_role_ids:
+                return True
+        return False
+
     @ui.button(label="Übernehmen", style=discord.ButtonStyle.success, emoji="✋", custom_id="ticket_claim")
     async def claim_ticket(self, interaction: discord.Interaction, button: ui.Button):
+        if not await self._is_staff_or_admin(interaction):
+            await interaction.response.send_message("❌ Nur autorisierte Teammitglieder können Tickets übernehmen.", ephemeral=True)
+            return
+
         ticket = await self.db.get_ticket(interaction.channel_id)
         if not ticket:
             await interaction.response.send_message("❌ Ticket-Daten nicht in der Datenbank gefunden.", ephemeral=True)
@@ -323,6 +342,10 @@ class TicketControlView(ui.View):
 
     @ui.button(label="Weiterleiten", style=discord.ButtonStyle.primary, emoji="🔄", custom_id="ticket_transfer")
     async def transfer_ticket(self, interaction: discord.Interaction, button: ui.Button):
+        if not await self._is_staff_or_admin(interaction):
+            await interaction.response.send_message("❌ Nur autorisierte Teammitglieder können Tickets weiterleiten.", ephemeral=True)
+            return
+
         # Dropdown zur Weiterleitung anzeigen
         view = ui.View(timeout=60)
         select = ui.Select(
@@ -365,6 +388,9 @@ class TicketControlView(ui.View):
 
     @ui.button(label="User hinzufügen", style=discord.ButtonStyle.secondary, emoji="➕", custom_id="ticket_add_user")
     async def add_user_btn(self, interaction: discord.Interaction, button: ui.Button):
+        if not await self._is_staff_or_admin(interaction):
+            await interaction.response.send_message("❌ Nur autorisierte Teammitglieder können Benutzer zum Ticket hinzufügen.", ephemeral=True)
+            return
         modal = AddUserModal(self.bot, interaction.channel)
         await interaction.response.send_modal(modal)
 
@@ -468,25 +494,35 @@ class TicketLauncherView(ui.View):
         self.bot = bot
         self.db = db
 
+    async def _check_and_open(self, interaction: discord.Interaction, ticket_type: str):
+        open_count = await self.db.count_open_tickets(interaction.guild_id, interaction.user.id)
+        if open_count >= 3:
+            await interaction.response.send_message(
+                "⚠️ Du hast bereits 3 offene Tickets! Bitte schließe zuerst eines deiner bestehenden Tickets, bevor du ein neues erstellst.",
+                ephemeral=True
+            )
+            return
+        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, ticket_type))
+
     @ui.button(label="Support", style=discord.ButtonStyle.primary, emoji="🎫", custom_id="panel_support")
     async def btn_support(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "support"))
+        await self._check_and_open(interaction, "support")
 
     @ui.button(label="Bewerbung Team", style=discord.ButtonStyle.secondary, emoji="🛡️", custom_id="panel_team")
     async def btn_team(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "team"))
+        await self._check_and_open(interaction, "team")
 
     @ui.button(label="Bewerbung Bau-Team", style=discord.ButtonStyle.secondary, emoji="🔨", custom_id="panel_bau")
     async def btn_bau(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "bauteam"))
+        await self._check_and_open(interaction, "bauteam")
 
     @ui.button(label="Bewerbung Event-Team", style=discord.ButtonStyle.secondary, emoji="🎉", custom_id="panel_event")
     async def btn_event(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "eventteam"))
+        await self._check_and_open(interaction, "eventteam")
 
     @ui.button(label="Custom Skin", style=discord.ButtonStyle.success, emoji="🎨", custom_id="panel_skin")
     async def btn_skin(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal(BaseTicketModal(self.bot, self.db, "skin"))
+        await self._check_and_open(interaction, "skin")
 
 
 # ==========================================

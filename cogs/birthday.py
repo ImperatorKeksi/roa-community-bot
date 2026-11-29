@@ -58,11 +58,18 @@ class Birthday(commands.Cog):
             embed.description += "\n*Aktuell sind noch keine Geburtstage eingetragen.*"
         else:
             today = date.today()
-            # Sortiere nach Tagen bis zum nächsten Geburtstag
+            # Sortiere nach Tagen bis zum nächsten Geburtstag (inkl. Schaltjahr-Sicherheit)
             def days_until(b):
-                b_date = date(today.year, b["month"], b["day"])
+                try:
+                    b_date = date(today.year, b["month"], b["day"])
+                except ValueError:
+                    # Schaltjahr-Fallback: 29. Feb -> 28. Feb im Nicht-Schaltjahr
+                    b_date = date(today.year, b["month"], 28)
                 if b_date < today:
-                    b_date = date(today.year + 1, b["month"], b["day"])
+                    try:
+                        b_date = date(today.year + 1, b["month"], b["day"])
+                    except ValueError:
+                        b_date = date(today.year + 1, b["month"], 28)
                 return (b_date - today).days
 
             sorted_b = sorted(birthdays, key=days_until)
@@ -193,6 +200,18 @@ class Birthday(commands.Cog):
 
         if jahr and (jahr < 1920 or jahr > datetime.now().year):
             await interaction.followup.send("❌ Bitte gib ein realistisches Geburtsjahr an.", ephemeral=True)
+            return
+
+        # Plausibilitätsprüfung für tatsächliche Kalendertage (z. B. kein 31. Februar)
+        test_year = jahr if jahr else 2000  # 2000 ist Schaltjahr für den 29. Februar
+        try:
+            date(test_year, monat, tag)
+        except ValueError:
+            month_label = MONTHS[monat]
+            await interaction.followup.send(
+                f"❌ Ungültiges Datum: Der Monat **{month_label}** hat keinen **{tag}. Tag**!",
+                ephemeral=True
+            )
             return
 
         await self.db.set_birthday(

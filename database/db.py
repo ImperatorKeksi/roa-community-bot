@@ -103,6 +103,11 @@ class Database:
                 )
             """)
 
+            # Performance-Indizes
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_birthdays_today ON birthdays (day, month);")
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_birthdays_lookup ON birthdays (guild_id, month, day);")
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_user_status ON tickets (guild_id, user_id, status);")
+
             # 2. Ranglisten-Embed Einstellungen (3-Minuten-Rotation)
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS rangliste_settings (
@@ -428,4 +433,19 @@ class Database:
             await db.execute("UPDATE birthdays SET last_congratulated_year = ? WHERE user_id = ? AND guild_id = ?",
                              (year, user_id, guild_id))
             await db.commit()
+
+    async def count_open_tickets(self, guild_id: int, user_id: int) -> int:
+        """Zählt die aktiven Tickets eines Users"""
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM tickets WHERE guild_id = ? AND user_id = ? AND status != 'closed'",
+                (guild_id, user_id)
+            )
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+
+    async def create_backup(self, target_path: str):
+        """Erstellt ein atomares, konsistentes Backup via SQLite VACUUM INTO"""
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(f"VACUUM INTO '{target_path}'")
 

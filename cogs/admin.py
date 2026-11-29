@@ -196,7 +196,9 @@ class Admin(commands.Cog):
             return
 
         try:
-            shutil.copy2(DB_PATH, backup_path)
+            if os.path.exists(backup_path):
+                os.remove(backup_path)
+            await self.db.create_backup(backup_path)
             file = discord.File(backup_path, filename=backup_filename)
 
             embed = discord.Embed(

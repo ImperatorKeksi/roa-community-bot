@@ -89,7 +89,7 @@ class Rangliste(commands.Cog):
                     continue
 
             try:
-                message = await channel.fetch_message(message_id)
+                message = channel.get_partial_message(message_id)
                 embed = self.build_embed(faction_key, is_paused=False)
                 await message.edit(embed=embed)
                 await self.db.update_rangliste(guild_id, current_index=next_index)

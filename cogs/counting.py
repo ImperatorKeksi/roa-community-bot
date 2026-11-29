@@ -33,6 +33,15 @@ class Counting(commands.Cog):
     def __init__(self, bot: commands.Bot, db: Database):
         self.bot = bot
         self.db = db
+        self._counting_channels: dict[int, Optional[int]] = {}
+
+    async def _get_counting_channel_id(self, guild_id: int) -> Optional[int]:
+        if guild_id in self._counting_channels:
+            return self._counting_channels[guild_id]
+        cfg = await self.db.get_settings(guild_id)
+        cid = cfg.get("counting_channel_id")
+        self._counting_channels[guild_id] = cid
+        return cid
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -40,10 +49,11 @@ class Counting(commands.Cog):
         if message.author.bot or not message.guild:
             return
 
-        cfg = await self.db.get_settings(message.guild.id)
-        counting_channel_id = cfg.get("counting_channel_id")
-        if not counting_channel_id or message.channel.id != counting_channel_id:
+        target_cid = await self._get_counting_channel_id(message.guild.id)
+        if not target_cid or message.channel.id != target_cid:
             return
+
+        cfg = await self.db.get_settings(message.guild.id)
 
         content = message.content.strip()
 
@@ -154,6 +164,7 @@ class Counting(commands.Cog):
             counting_current=0,
             counting_last_user_id=0
         )
+        self._counting_channels[interaction.guild_id] = channel.id
 
         embed = discord.Embed(
             title="🔢 Willkommen beim ROA-Zahlenspiel!",
