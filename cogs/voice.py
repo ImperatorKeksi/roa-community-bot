@@ -212,22 +212,22 @@ class VoiceControlView(ui.View):
         await channel.set_permissions(interaction.guild.default_role, connect=None)
         await interaction.response.send_message("🔓 **Talk entsperrt:** Der Kanal ist wieder für alle Mitglieder geöffnet.", ephemeral=True)
 
-    @ui.button(label="Verstecken", style=discord.ButtonStyle.secondary, emoji="👁️", custom_id="vc_hide", row=0)
+    @ui.button(label="Verstecken", style=discord.ButtonStyle.secondary, emoji="👻", custom_id="vc_hide", row=0)
     async def btn_hide(self, interaction: discord.Interaction, button: ui.Button):
         if not await self._check_owner_or_admin(interaction):
             return
         channel: discord.VoiceChannel = interaction.channel  # type: ignore
         await channel.set_permissions(interaction.guild.default_role, view_channel=False)
         await channel.set_permissions(interaction.user, view_channel=True, connect=True)
-        await interaction.response.send_message("👁️ **Talk versteckt:** Der Kanal ist für andere in der Kanalliste unsichtbar.", ephemeral=True)
+        await interaction.response.send_message("👻 **Talk versteckt:** Der Kanal ist für andere in der Serverliste unsichtbar.", ephemeral=True)
 
-    @ui.button(label="Anzeigen", style=discord.ButtonStyle.secondary, emoji="👁️‍🗨️", custom_id="vc_show", row=0)
+    @ui.button(label="Sichtbar", style=discord.ButtonStyle.secondary, emoji="🌐", custom_id="vc_show", row=0)
     async def btn_show(self, interaction: discord.Interaction, button: ui.Button):
         if not await self._check_owner_or_admin(interaction):
             return
         channel: discord.VoiceChannel = interaction.channel  # type: ignore
         await channel.set_permissions(interaction.guild.default_role, view_channel=None)
-        await interaction.response.send_message("👁️‍🗨️ **Talk sichtbar:** Der Kanal wird wieder normal für alle angezeigt.", ephemeral=True)
+        await interaction.response.send_message("🌐 **Talk sichtbar:** Der Kanal wird wieder normal für alle angezeigt.", ephemeral=True)
 
     @ui.button(label="Name ändern", style=discord.ButtonStyle.primary, emoji="✏️", custom_id="vc_rename", row=1)
     async def btn_rename(self, interaction: discord.Interaction, button: ui.Button):
@@ -328,8 +328,8 @@ class Voice(commands.Cog):
                         f"Nutze die Buttons unten, um deine Einstellungen festzulegen:\n\n"
                         f"🔒 **Sperren** — Beitritt für alle anderen sperren\n"
                         f"🔓 **Entsperren** — Talk für alle wieder freigeben\n"
-                        f"👁️ **Verstecken** — Kanal in der Serverliste verbergen\n"
-                        f"👁️‍🗨️ **Anzeigen** — Kanal wieder sichtbar machen\n"
+                        f"👻 **Verstecken** — Kanal in der Serverliste verbergen\n"
+                        f"🌐 **Sichtbar** — Kanal wieder sichtbar machen\n"
                         f"✏️ **Name ändern** — Kanalbezeichnung anpassen\n"
                         f"👥 **User-Limit** — Maximale Teilnehmerzahl einstellen\n"
                         f"➕ **User einladen** — Bestimmte Freunde trotz Sperre berechtigen\n"
