@@ -30,11 +30,93 @@ from typing import Optional, Tuple
 
 from config import (
     COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER, DEV_MENTION,
-    CHANNEL_ID_ENTBANNUNGSANTRAG, ENTBANNUNGSANTRAG_URL, ROLE_ID_TEAM_LEITUNG
+    CHANNEL_ID_ENTBANNUNGSANTRAG, ENTBANNUNGSANTRAG_URL,
+    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG
 )
 from database.db import Database
 
 logger = logging.getLogger("roa.logs")
+
+
+class AppealRejectModal(ui.Modal, title="Entbannungsantrag ablehnen"):
+    begruendung = ui.TextInput(
+        label="Begründung für die Ablehnung",
+        style=discord.TextStyle.paragraph,
+        placeholder="Erkläre kurz, warum der Antrag abgelehnt wird (wird an den Spieler per DM gesendet)...",
+        min_length=5,
+        max_length=1000,
+        required=True
+    )
+
+    def __init__(self, bot: commands.Bot, user_id: str, discord_name: str, original_msg: discord.Message):
+        super().__init__()
+        self.bot = bot
+        self.user_id = user_id
+        self.discord_name = discord_name
+        self.original_msg = original_msg
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+
+        # Versuche dem Spieler eine DM mit der Ablehnung zu senden
+        dm_status = ""
+        if self.user_id and self.user_id.isdigit():
+            try:
+                target_user = await self.bot.fetch_user(int(self.user_id))
+                dm_embed = discord.Embed(
+                    title="⚖️ Republic of Aurek — Entbannungsantrag Abgelehnt",
+                    description=(
+                        f"Hallo **{target_user.name}**,\n\n"
+                        f"dein Entbannungsantrag für den **Republic of Aurek Community-Server** wurde von der Leitung geprüft und **abgelehnt**.\n\n"
+                        f"**Begründung der Leitung:**\n"
+                        f"```{self.begruendung.value}```\n\n"
+                        f"Eine Entbannung ist zum jetzigen Zeitpunkt leider nicht möglich."
+                    ),
+                    color=COLOR_DANGER,
+                    timestamp=datetime.now()
+                )
+                dm_embed.set_footer(text=f"ROA Moderation • {DEV_FOOTER}")
+                await target_user.send(embed=dm_embed)
+                dm_status = "✅ Ablehnungs-DM mit Begründung wurde dem Spieler zugestellt."
+            except Exception as e:
+                dm_status = f"⚠️ Konnte dem Spieler keine DM senden (DMs geschlossen/blockiert)."
+        else:
+            dm_status = "ℹ️ Keine gültige numerische User-ID angegeben – DM-Zustellung nicht möglich."
+
+        # Thread aktualisieren
+        thread = interaction.channel
+        if isinstance(thread, discord.Thread):
+            try:
+                clean_title = f"[ABGELEHNT] {thread.name.replace('[ANGENOMMEN] ', '').replace('[ABGELEHNT] ', '')}"
+                await thread.edit(name=clean_title[:100])
+            except Exception:
+                pass
+
+        embed = discord.Embed(
+            title="❌ Entbannungsantrag Abgelehnt",
+            description=(
+                f"Der Entbannungsantrag von **{self.discord_name}** wurde durch {interaction.user.mention} **abgelehnt**.\n\n"
+                f"**Begründung:**\n`{self.begruendung.value}`\n\n"
+                f"• **Spieler-Benachrichtigung:** {dm_status}"
+            ),
+            color=COLOR_DANGER,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"Bearbeitet von {interaction.user} • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed)
+
+        # Buttons auf Original-Nachricht deaktivieren
+        try:
+            disabled_view = ui.View()
+            disabled_view.add_item(ui.Button(
+                label=f"Abgelehnt von {interaction.user.display_name}",
+                style=discord.ButtonStyle.danger,
+                emoji="❌",
+                disabled=True
+            ))
+            await self.original_msg.edit(view=disabled_view)
+        except Exception:
+            pass
 
 
 class BanAppealDMView(ui.View):
@@ -58,6 +140,117 @@ class Logs(commands.Cog):
 
     async def cog_load(self):
         self.bot.add_view(BanAppealDMView(self.bot, self.db))
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction: discord.Interaction):
+        """Behandelt interaktive Buttons zur Annahme/Ablehnung von Entbannungsanträgen"""
+        if interaction.type != discord.InteractionType.component:
+            return
+
+        custom_id = interaction.data.get("custom_id", "")
+        if not (custom_id.startswith("appeal_accept:") or custom_id.startswith("appeal_reject:")):
+            return
+
+        member = interaction.user
+        if not isinstance(member, discord.Member):
+            return
+
+        allowed_role_ids = {ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG}
+        has_perm = member.guild_permissions.administrator or any(r.id in allowed_role_ids for r in member.roles)
+        if not has_perm:
+            await interaction.response.send_message(
+                "⛔ **Keine Berechtigung!** Nur die Projektleitung, Teamleitung oder Stellvertretung kann über Entbannungsanträge entscheiden.",
+                ephemeral=True
+            )
+            return
+
+        parts = custom_id.split(":", 2)
+        action = parts[0]
+        user_id_str = parts[1] if len(parts) > 1 else ""
+        discord_name = parts[2] if len(parts) > 2 else user_id_str
+
+        if action == "appeal_accept":
+            await interaction.response.defer()
+
+            unban_status = ""
+            dm_status = ""
+
+            if user_id_str and user_id_str.isdigit():
+                uid = int(user_id_str)
+                # 1. Auf Discord entbannen
+                try:
+                    await interaction.guild.unban(discord.Object(id=uid), reason=f"Entbannungsantrag angenommen von {interaction.user}")
+                    unban_status = "✅ Spieler wurde erfolgreich auf Discord entbannt."
+                except discord.NotFound:
+                    unban_status = "ℹ️ Spieler war auf Discord nicht (mehr) auf der Bannliste."
+                except Exception as e:
+                    unban_status = f"⚠️ Fehler beim Entbannen: {e}"
+
+                # 2. DM an den Spieler senden
+                try:
+                    target_user = await self.bot.fetch_user(uid)
+                    dm_embed = discord.Embed(
+                        title="🎉 Republic of Aurek — Entbannungsantrag Angenommen!",
+                        description=(
+                            f"Hallo **{target_user.name}**,\n\n"
+                            f"wir freuen uns, dir mitteilen zu können, dass dein Entbannungsantrag für den "
+                            f"**Republic of Aurek Community-Server** angenommen wurde! 🥳\n\n"
+                            f"Du wurdest offiziell entbannt und darfst wieder Teil unserer Community sein.\n\n"
+                            f"🔗 **Hier ist dein Einladungslink:**\n"
+                            f"https://discord.gg/akJ2qWy65\n\n"
+                            f"⚠️ *Bitte lies dir nach dem Wiederbeitritt unsere Serverregeln aufmerksam durch, um zukünftige Missverständnisse zu vermeiden.*"
+                        ),
+                        color=COLOR_SUCCESS,
+                        timestamp=datetime.now()
+                    )
+                    dm_embed.set_footer(text=f"ROA Moderation • {DEV_FOOTER}")
+                    await target_user.send(embed=dm_embed)
+                    dm_status = "✅ DM-Benachrichtigung mit Server-Einladungslink wurde dem Spieler erfolgreich zugestellt."
+                except Exception as e:
+                    dm_status = "⚠️ Konnte dem Spieler keine DM senden (DMs geschlossen/blockiert). Bitte Einladungslink anderweitig zukommen lassen."
+            else:
+                unban_status = "⚠️ Keine numerische User-ID hinterlegt – Entbannung muss ggf. manuell in den Server-Einstellungen geprüft werden."
+                dm_status = "ℹ️ DM-Zustellung ohne User-ID nicht möglich."
+
+            # Thread aktualisieren
+            thread = interaction.channel
+            if isinstance(thread, discord.Thread):
+                try:
+                    clean_title = f"[ANGENOMMEN] {thread.name.replace('[ANGENOMMEN] ', '').replace('[ABGELEHNT] ', '')}"
+                    await thread.edit(name=clean_title[:100])
+                except Exception:
+                    pass
+
+            embed = discord.Embed(
+                title="✅ Entbannungsantrag Angenommen",
+                description=(
+                    f"Der Entbannungsantrag von **{discord_name}** wurde durch {interaction.user.mention} **angenommen**!\n\n"
+                    f"• **Status:** {unban_status}\n"
+                    f"• **Spieler-Benachrichtigung:** {dm_status}"
+                ),
+                color=COLOR_SUCCESS,
+                timestamp=datetime.now()
+            )
+            embed.set_footer(text=f"Bearbeitet von {interaction.user} • {DEV_FOOTER}")
+            await interaction.followup.send(embed=embed)
+
+            # Buttons auf Original-Nachricht deaktivieren
+            try:
+                disabled_view = ui.View()
+                disabled_view.add_item(ui.Button(
+                    label=f"Angenommen von {interaction.user.display_name}",
+                    style=discord.ButtonStyle.success,
+                    emoji="✅",
+                    disabled=True
+                ))
+                await interaction.message.edit(view=disabled_view)
+            except Exception:
+                pass
+
+        elif action == "appeal_reject":
+            # Modal für Begründung öffnen
+            modal = AppealRejectModal(self.bot, user_id_str, discord_name, interaction.message)
+            await interaction.response.send_modal(modal)
 
     async def _get_log_channel(self, guild: discord.Guild) -> Optional[discord.TextChannel]:
         """Ermittelt den konfigurierten Server-Logs-Kanal"""
