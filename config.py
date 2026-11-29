@@ -114,12 +114,30 @@ RANGLISTEN_DATEN = {
     }
 }
 
-# Offizielle ROA Rollen-IDs für automatische Ticket-Pings (gemäß AlDarkVikex)
+# Offizielle ROA Rollen-IDs für automatische Ticket-Pings (gemäß Server-Rollenstruktur)
 ROLE_ID_LEITUNG = 1571241490980667392             # Republic of Aurek: Leitung
 ROLE_ID_TEAM_LEITUNG = 1571243649172373554        # Republic of Aurek: Team Leitung
 ROLE_ID_STELLV_TEAM_LEITUNG = 1576555959621386251 # Republic of Aurek: Stellv. Team Leitung
+ROLE_ID_TEAM = 1571240740032614692                # Republic of Aurek: Team (Gesamtes Team)
 ROLE_ID_SUPPORT = 1571240489959555182             # Republic of Aurek: Support
 ROLE_ID_FRAKTIONSVERWALTUNG = 1576583462062653630 # Republic of Aurek: Fraktionverwaltung
+ROLE_ID_DISCORD_DEVELOPER = 1576577383157338173   # Republic of Aurek: Discord Developer
+USER_ID_ALDARKVIKEX = 544854096692379658         # Zuständig für Custom Skins (@AlDarkVikex)
+
+# Spezifische Einheiten-Rollen (Leiter & Stellv.)
+UNIT_ROLES = {
+    "605th": {"leiter": 1576583801692225627, "stellv": 1576583934077042900, "name": "605th Bataillon"},
+    "27st": {"leiter": 1576584127224881162, "stellv": 1576584278232535140, "name": "27st Blackpanther"},
+    "medic": {"leiter": 1576584371786359036, "stellv": 1576584501386154098, "name": "27st Medical Corps"},
+    "schock": {"leiter": 1576584638242234509, "stellv": 1576584714653925486, "name": "Schocktruppen"},
+    "navy": {"leiter": 1576585428805353522, "stellv": 1576585503312977920, "name": "Republic Navy"},
+    "avp": {"leiter": 1576587892178813121, "stellv": 1576587968653557911, "name": "AVP"},
+    "ec": {"leiter": 1576585613975748778, "stellv": 1576585741239189565, "name": "Engineering Company"},
+    "arc": {"leiter": 1576585890036191252, "stellv": 1576585975813898360, "name": "Advanced Recon Commandos (ARC)"},
+    "senat": {"leiter": 1576586079648092332, "stellv": 1576586180886134854, "name": "Senat Commandos"},
+    "jedi": {"leiter": 1576586273953554512, "stellv": 1576586364915417250, "name": "Jedi Orden"},
+    "clone": {"leiter": 1576586696286404659, "stellv": 1576586795364122695, "name": "Clone Regiment"},
+}
 
 # Standard Ticket-Kategorien
 TICKET_CATEGORIES = {

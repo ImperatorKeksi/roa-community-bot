@@ -26,7 +26,10 @@ import shutil
 from datetime import datetime
 from typing import Optional
 
-from config import COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER
+from config import (
+    COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER,
+    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_DISCORD_DEVELOPER
+)
 from database.db import Database, DB_PATH
 
 logger = logging.getLogger("roa.admin")
@@ -132,6 +135,143 @@ class Admin(commands.Cog):
         embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    @setup_group.command(name="logsystem", description="Erstellt automatisch eine private Log-Kategorie und alle 3 Logging-Kanäle")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_logsystem(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        if not guild:
+            await interaction.followup.send("❌ Dieser Befehl kann nur auf einem Server ausgeführt werden.", ephemeral=True)
+            return
+
+        # 1. Rollen für geschützte Zugriffsrechte ermitteln
+        role_leitung = guild.get_role(ROLE_ID_LEITUNG)
+        role_tl = guild.get_role(ROLE_ID_TEAM_LEITUNG)
+        role_stellv_tl = guild.get_role(ROLE_ID_STELLV_TEAM_LEITUNG)
+        role_dev = guild.get_role(ROLE_ID_DISCORD_DEVELOPER)
+
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            guild.me: discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                embed_links=True,
+                attach_files=True,
+                read_message_history=True,
+                manage_channels=True
+            )
+        }
+        for role in [role_leitung, role_tl, role_stellv_tl, role_dev]:
+            if role:
+                overwrites[role] = discord.PermissionOverwrite(
+                    view_channel=True,
+                    read_message_history=True,
+                    send_messages=False
+                )
+
+        category_name = "🔒 ROA | LOGS & SYSTEM"
+        existing_cat = discord.utils.get(guild.categories, name=category_name)
+        if existing_cat:
+            category = existing_cat
+        else:
+            category = await guild.create_category(name=category_name, overwrites=overwrites)
+
+        # 2. Kanäle erstellen bzw. abrufen
+        c_server = discord.utils.get(category.text_channels, name="🛡️・server-logs") or discord.utils.get(category.text_channels, name="server-logs")
+        if not c_server:
+            c_server = await category.create_text_channel(
+                name="🛡️・server-logs",
+                topic="Audit-Protokoll: Mitglieder, Rollen, Nachrichten, Voice, Moderation"
+            )
+
+        c_trans = discord.utils.get(category.text_channels, name="📑・ticket-transkripte") or discord.utils.get(category.text_channels, name="ticket-transkripte")
+        if not c_trans:
+            c_trans = await category.create_text_channel(
+                name="📑・ticket-transkripte",
+                topic="HTML-Chatverläufe & 1-10 Sterne Ticketbewertungen"
+            )
+
+        c_ticket = discord.utils.get(category.text_channels, name="🎫・ticket-logs") or discord.utils.get(category.text_channels, name="ticket-logs")
+        if not c_ticket:
+            c_ticket = await category.create_text_channel(
+                name="🎫・ticket-logs",
+                topic="Ticket-Ereignisse: Erstellt, Übernommen, Verschoben, Geschlossen"
+            )
+
+        # 3. Datenbank-Einstellungen aktualisieren
+        await self.db.update_settings(
+            guild.id,
+            server_logs_channel_id=c_server.id,
+            ticket_ratings_channel_id=c_trans.id,
+            ticket_transcripts_channel_id=c_trans.id,
+            ticket_logs_channel_id=c_ticket.id
+        )
+
+        embed = discord.Embed(
+            title="🔒 Log-System erfolgreich eingerichtet",
+            description=(
+                f"Die private Log-Kategorie und alle 3 Logging-Kanäle sind einsatzbereit!\n\n"
+                f"📁 **Kategorie:** {category.name}\n"
+                f"🛡️ **Server-Logs:** {c_server.mention} (Audit-Logs, Bearbeitungen, Voice, Rollen)\n"
+                f"📑 **Ticket-Transkripte:** {c_trans.mention} (HTML-Dateien & Bewertungen)\n"
+                f"🎫 **Ticket-Logs:** {c_ticket.mention} (Erstellt, Claim, Zuweisung, Status)\n\n"
+                f"🔐 **Berechtigungen:** Geschützt für Leitung, Teamleitung, Stellv. Teamleitung und Bot."
+            ),
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="serverlogs", description="Weist den Server-Audit-Log-Kanal manuell zu")
+    @app_commands.describe(channel="Textkanal für Server-Audit-Logs (z. B. 🛡️・server-logs)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_serverlogs(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        await interaction.response.defer(ephemeral=True)
+        await self.db.update_settings(interaction.guild_id, server_logs_channel_id=channel.id)
+        embed = discord.Embed(
+            title="✅ Server-Logs Kanal festgelegt",
+            description=f"Server-Audit-Events werden ab sofort in {channel.mention} protokolliert.",
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="ticketlogs", description="Weist den Ticket-Event-Log-Kanal manuell zu")
+    @app_commands.describe(channel="Textkanal für Ticket-Logs (z. B. 🎫・ticket-logs)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_ticketlogs(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        await interaction.response.defer(ephemeral=True)
+        await self.db.update_settings(interaction.guild_id, ticket_logs_channel_id=channel.id)
+        embed = discord.Embed(
+            title="✅ Ticket-Logs Kanal festgelegt",
+            description=f"Ticket-Aktivitäten (Erstellt, Claim, Schließen) werden ab sofort in {channel.mention} protokolliert.",
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="transcripts", description="Weist den Kanal für HTML-Transkripte und Bewertungen manuell zu")
+    @app_commands.describe(channel="Textkanal für Transkripte (z. B. 📑・ticket-transkripte)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_transcripts(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        await interaction.response.defer(ephemeral=True)
+        await self.db.update_settings(
+            interaction.guild_id,
+            ticket_ratings_channel_id=channel.id,
+            ticket_transcripts_channel_id=channel.id
+        )
+        embed = discord.Embed(
+            title="✅ Transkript-Kanal festgelegt",
+            description=f"HTML-Transkripte und Sterne-Bewertungen werden ab sofort in {channel.mention} archiviert.",
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
     @setup_group.command(name="dashboard", description="Übersicht aller aktuellen Server-Einstellungen")
     @app_commands.default_permissions(administrator=True)
     async def setup_dashboard(self, interaction: discord.Interaction):
@@ -165,6 +305,10 @@ class Admin(commands.Cog):
         v_chan = f"<#{cfg.get('voice_hub_channel_id')}>" if cfg.get("voice_hub_channel_id") else "*Nicht konfiguriert*"
         embed.add_field(name="🔊 Dynamic Voice", value=f"Hub-Kanal: {v_chan}", inline=True)
 
+        # Server-Audit-Logs
+        s_logs = f"<#{cfg.get('server_logs_channel_id')}>" if cfg.get("server_logs_channel_id") else "*Nicht konfiguriert*"
+        embed.add_field(name="🛡️ Server-Logs", value=f"Kanal: {s_logs}", inline=True)
+
         # Tickets
         t_logs = f"<#{cfg.get('ticket_logs_channel_id')}>" if cfg.get("ticket_logs_channel_id") else "*Nicht konfiguriert*"
         t_rates = f"<#{cfg.get('ticket_ratings_channel_id')}>" if cfg.get("ticket_ratings_channel_id") else "*Nicht konfiguriert*"
@@ -178,11 +322,11 @@ class Admin(commands.Cog):
         r_einheit = f"<@&{cfg['ticket_role_einheit']}>" if cfg.get("ticket_role_einheit") else "Standard"
 
         embed.add_field(
-            name="🎫 Tickets & Ping-Rollen",
+            name="🎫 Tickets & Logging-Kanäle",
             value=(
-                f"Logs: {t_logs} | Bewertungen: {t_rates}\n"
-                f"• Support: {r_sup} | Team: {r_team} | Einheit: {r_einheit}\n"
-                f"• Bau-Team: {r_bau} | Event-Team: {r_event} | Skin: {r_skin}"
+                f"• Transkripte (HTML): {t_rates}\n"
+                f"• Ticket-Logs: {t_logs}\n"
+                f"• Rollen-Pings: Support ({r_sup}), Team ({r_team}), Einheit ({r_einheit}), Skin ({r_skin})"
             ),
             inline=False
         )

@@ -44,25 +44,33 @@ class Rangliste(commands.Cog):
         self.rotate_loop.cancel()
 
     def build_embed(self, faction_key: str, is_paused: bool = False, pause_reason: Optional[str] = None) -> discord.Embed:
-        """Erstellt das offizielle Ranglisten-Embed für die angegebene Fraktion"""
+        """Erstellt das offizielle Ranglisten-Embed für die angegebene Fraktion oder den Blind-Prüfungsmodus"""
         data = RANGLISTEN_DATEN.get(faction_key, RANGLISTEN_DATEN["jedi"])
-        embed = discord.Embed(
-            title=data["title"],
-            description=data["description"],
-            color=data["color"],
-            timestamp=datetime.now()
-        )
-        
-        # Befehle zur Rangliste
-        embed.add_field(
-            name="⚙️ Befehle & Steuerung",
-            value=(
-                "• `/rangliste pause [grund]` — Friert die Liste für Tryouts/Events ein\n"
-                "• `/rangliste resume` — Setzt die 3-Minuten-Rotation fort\n"
-                "• `/rangliste pin [fraktion]` — Fixiert das Embed dauerhaft"
-            ),
-            inline=False
-        )
+
+        if is_paused:
+            reason_str = pause_reason or "Laufendes Tryout / Rekrutierung"
+            embed = discord.Embed(
+                title="🔒 MILITÄR & GAR – PRÜFUNGS- & TRYOUT-MODUS",
+                description=(
+                    "### 🧠 RANGSTRUKTUR VORÜBERGEHEND AUSGEBLENDET\n\n"
+                    "> *„Spicken ist zwecklos, Soldat! Strengt euren Kopf an und beweist euer Wissen aus dem Gedächtnis!“*\n\n"
+                    "📌 **Status:** Laufende Prüfung / Rekrutierung (TO)\n"
+                    f"📋 **Grund:** `{reason_str}`\n"
+                    "⏱️ **Dauer:** Bis zum Abschluss durch die Ausbildungsleitung\n\n"
+                    "*(Sobald das Tryout beendet ist, wird die offizielle Rangstruktur mit `/rangliste resume` wieder eingeblendet.)*"
+                ),
+                color=COLOR_WARNING,
+                timestamp=datetime.now()
+            )
+            embed.set_footer(text=f"ROA Ausbildungszentrum • TO-Modus aktiv • {DEV_FOOTER}")
+        else:
+            embed = discord.Embed(
+                title=data["title"],
+                description=data["description"],
+                color=data["color"],
+                timestamp=datetime.now()
+            )
+            embed.set_footer(text=f"ROA Rangordnung • Wechselt alle 3 Min. • {DEV_FOOTER}")
 
         # Entwickler-Attribution mit interaktivem Mention-Tag
         embed.add_field(
@@ -71,12 +79,6 @@ class Rangliste(commands.Cog):
             inline=False
         )
 
-        if is_paused:
-            reason_text = f" • Grund: {pause_reason}" if pause_reason else ""
-            embed.set_footer(text=f"ROA • ⏸️ Pausiert (TO-Modus{reason_text}) • {DEV_FOOTER}")
-        else:
-            embed.set_footer(text=f"ROA • Wechselt alle 3 Min. • {DEV_FOOTER}")
-            
         return embed
 
     @tasks.loop(minutes=3)

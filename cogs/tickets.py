@@ -27,43 +27,320 @@ from typing import Optional, List
 from datetime import datetime
 import io
 import os
+import html
 
 from config import (
     COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, TICKET_CATEGORIES, DEV_FOOTER,
-    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_SUPPORT, ROLE_ID_FRAKTIONSVERWALTUNG
+    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_TEAM, ROLE_ID_SUPPORT,
+    ROLE_ID_FRAKTIONSVERWALTUNG, ROLE_ID_DISCORD_DEVELOPER, USER_ID_ALDARKVIKEX, UNIT_ROLES
 )
 from database.db import Database
 
 logger = logging.getLogger("roa.tickets")
 
 
-def get_unit_leader_role(guild: discord.Guild, unit_str: str) -> Optional[discord.Role]:
-    """Findet die offizielle Einheitsleiter-Rolle passend zur Einheiteneingabe."""
-    unit_lower = unit_str.lower()
-    if "medical" in unit_lower or "medic" in unit_lower:
-        match_key = "medical"
-    elif "605" in unit_lower:
-        match_key = "605th"
-    elif "27" in unit_lower:
-        match_key = "27st"
-    elif "schock" in unit_lower or "st" in unit_lower.split():
-        match_key = "schocktruppen"
-    elif "navy" in unit_lower or "flotte" in unit_lower or "avp" in unit_lower:
-        match_key = "navy"
-    elif "engin" in unit_lower or "ec" in unit_lower.split():
-        match_key = "engin"
-    else:
-        match_key = None
+def build_html_transcript(channel: discord.TextChannel, messages: list, ticket_data: dict, closer: discord.Member, close_reason: str) -> str:
+    """Erstellt ein professionelles, responsives HTML-Transkript im Discord Dark Theme"""
+    creator_id = ticket_data.get("user_id", 0)
+    ticket_type = ticket_data.get("ticket_type", "Standard")
+    created_at = ticket_data.get("created_at", "Unbekannt")
+    export_time = datetime.now().strftime("%d.%m.%Y um %H:%M:%S Uhr")
+    msg_count = len(messages)
 
-    for role in guild.roles:
-        r_name = role.name.lower()
-        if "einheits leiter" in r_name and "stellv" not in r_name:
-            if match_key and match_key in r_name:
-                return role
-            for word in unit_lower.split():
-                if len(word) >= 3 and word in r_name:
-                    return role
-    return None
+    msg_cards = []
+    for m in messages:
+        author_name = html.escape(m.author.display_name)
+        author_user = html.escape(str(m.author))
+        avatar_url = m.author.display_avatar.url if m.author.display_avatar else ""
+        time_str = m.created_at.strftime("%d.%m.%Y %H:%M")
+        bot_badge = '<span class="bot-tag">BOT</span>' if m.author.bot else ""
+        content_escaped = html.escape(m.content or "").replace("\n", "<br>")
+
+        attachments_html = []
+        for att in m.attachments:
+            is_img = any(att.filename.lower().endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp"])
+            size_kb = att.size / 1024
+            if is_img:
+                attachments_html.append(f'<div class="attachment-item"><a href="{att.url}" target="_blank"><img src="{att.url}" class="attachment-img" alt="{html.escape(att.filename)}" /></a></div>')
+            else:
+                attachments_html.append(f'<div class="attachment-item">📁 <a href="{att.url}" target="_blank" class="attachment-link">{html.escape(att.filename)} ({size_kb:.1f} KB)</a></div>')
+        attach_str = "".join(attachments_html)
+
+        embeds_html = []
+        for em in m.embeds:
+            e_title = f'<div class="embed-title">{html.escape(em.title)}</div>' if em.title else ""
+            e_desc = f'<div class="embed-desc">{html.escape(em.description or "").replace(chr(10), "<br>")}</div>' if em.description else ""
+            fields_html = []
+            for f in em.fields:
+                fields_html.append(f'<div class="embed-field"><strong>{html.escape(f.name)}:</strong> {html.escape(f.value).replace(chr(10), "<br>")}</div>')
+            fields_str = "".join(fields_html)
+            embed_color_hex = f"#{em.color.value:06x}" if em.color else "#5865f2"
+            embeds_html.append(f'<div class="embed" style="border-left-color: {embed_color_hex};">{e_title}{e_desc}{fields_str}</div>')
+        embeds_str = "".join(embeds_html)
+
+        msg_cards.append(f"""
+        <div class="message-card">
+            <div class="avatar"><img src="{avatar_url}" alt="Avatar" onerror="this.style.display='none'" /></div>
+            <div class="msg-body">
+                <div class="msg-header">
+                    <span class="author-name">{author_name}</span>
+                    {bot_badge}
+                    <span class="timestamp">{time_str}</span>
+                </div>
+                <div class="msg-text">{content_escaped}</div>
+                {attach_str}
+                {embeds_str}
+            </div>
+        </div>
+        """)
+
+    messages_joined = "".join(msg_cards)
+
+    html_page = f"""<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transkript #{html.escape(channel.name)} | Republic of Aurek</title>
+    <style>
+        :root {{
+            --bg-primary: #313338;
+            --bg-secondary: #2b2d31;
+            --bg-tertiary: #1e1f22;
+            --text-normal: #dbdee1;
+            --text-muted: #949ba4;
+            --header-primary: #f2f3f5;
+            --accent-blue: #5865f2;
+            --accent-green: #23a55a;
+            --accent-red: #f23f43;
+            --card-border: rgba(255,255,255,0.06);
+        }}
+        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+        body {{
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-normal);
+            line-height: 1.5;
+            padding: 24px;
+        }}
+        .container {{ max-width: 1000px; margin: 0 auto; }}
+        .header {{
+            background: linear-gradient(135deg, var(--bg-tertiary), var(--bg-secondary));
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 24px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+        }}
+        .header-top {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid var(--card-border);
+            padding-bottom: 16px;
+            margin-bottom: 16px;
+        }}
+        .title-group h1 {{
+            color: var(--header-primary);
+            font-size: 24px;
+            font-weight: 700;
+        }}
+        .badge {{
+            background-color: var(--accent-blue);
+            color: white;
+            font-size: 12px;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }}
+        .meta-grid {{
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 12px;
+        }}
+        .meta-item {{
+            background: rgba(0,0,0,0.25);
+            padding: 10px 14px;
+            border-radius: 8px;
+            border-left: 3px solid var(--accent-blue);
+        }}
+        .meta-label {{
+            font-size: 11px;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }}
+        .meta-value {{
+            font-size: 14px;
+            color: var(--header-primary);
+            font-weight: 600;
+            margin-top: 2px;
+        }}
+        .messages {{ display: flex; flex-direction: column; gap: 12px; }}
+        .message-card {{
+            display: flex;
+            gap: 16px;
+            background-color: var(--bg-secondary);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 14px 18px;
+        }}
+        .avatar {{
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background-color: var(--accent-blue);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: 700;
+            flex-shrink: 0;
+            overflow: hidden;
+        }}
+        .avatar img {{ width: 100%; height: 100%; object-fit: cover; }}
+        .msg-body {{ flex-grow: 1; overflow: hidden; }}
+        .msg-header {{ display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }}
+        .author-name {{ color: var(--header-primary); font-weight: 600; font-size: 15px; }}
+        .bot-tag {{
+            background: var(--accent-blue);
+            color: white;
+            font-size: 10px;
+            font-weight: 700;
+            padding: 1px 5px;
+            border-radius: 3px;
+        }}
+        .timestamp {{ font-size: 12px; color: var(--text-muted); }}
+        .msg-text {{ color: var(--text-normal); font-size: 14px; word-break: break-word; }}
+        .embed {{
+            background-color: var(--bg-tertiary);
+            border-left: 4px solid var(--accent-blue);
+            border-radius: 4px;
+            padding: 12px;
+            margin-top: 8px;
+            max-width: 650px;
+        }}
+        .embed-title {{ color: var(--header-primary); font-weight: 700; margin-bottom: 6px; font-size: 14px; }}
+        .embed-desc {{ color: var(--text-normal); font-size: 13px; margin-bottom: 8px; }}
+        .embed-field {{ font-size: 13px; margin-top: 4px; }}
+        .attachment-item {{ margin-top: 8px; }}
+        .attachment-img {{
+            max-width: 400px;
+            max-height: 280px;
+            border-radius: 6px;
+            margin-top: 6px;
+            display: block;
+        }}
+        .attachment-link {{ color: #00a8fc; text-decoration: none; font-size: 13px; }}
+        .attachment-link:hover {{ text-decoration: underline; }}
+        .footer {{
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 12px;
+            margin-top: 36px;
+            padding: 16px;
+        }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="header-top">
+                <div class="title-group">
+                    <h1>#{html.escape(channel.name)}</h1>
+                </div>
+                <span class="badge">{html.escape(str(ticket_type))}</span>
+            </div>
+            <div class="meta-grid">
+                <div class="meta-item">
+                    <div class="meta-label">Ticket Ersteller</div>
+                    <div class="meta-value">&lt;@{creator_id}&gt;</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Geschlossen von</div>
+                    <div class="meta-value">{html.escape(str(closer))}</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Schließungsgrund</div>
+                    <div class="meta-value">{html.escape(close_reason)}</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Nachrichten</div>
+                    <div class="meta-value">{msg_count} Protokolle</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Erstellt am</div>
+                    <div class="meta-value">{html.escape(str(created_at))}</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Archiviert am</div>
+                    <div class="meta-value">{export_time}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="messages">
+            {messages_joined}
+        </div>
+
+        <div class="footer">
+            Republic of Aurek Community &bull; Offizielles Ticket-Transkript &bull; Programmiert von @Imperator Keksi
+        </div>
+    </div>
+</body>
+</html>
+"""
+    return html_page
+
+
+def resolve_unit_roles(guild: discord.Guild, unit_input: str, is_stellv: bool) -> List[discord.Role]:
+    """Findet die exakten Rollen für die angegebene Einheit (Leiter & Stellv.)"""
+    u_lower = unit_input.lower()
+    matched_key = None
+    if "medic" in u_lower or "arzt" in u_lower:
+        matched_key = "medic"
+    elif "605" in u_lower:
+        matched_key = "605th"
+    elif "27" in u_lower:
+        matched_key = "27st"
+    elif "schock" in u_lower or "st" in u_lower.split():
+        matched_key = "schock"
+    elif "navy" in u_lower or "flotte" in u_lower:
+        matched_key = "navy"
+    elif "avp" in u_lower:
+        matched_key = "avp"
+    elif "engin" in u_lower or "ec" in u_lower.split():
+        matched_key = "ec"
+    elif "arc" in u_lower:
+        matched_key = "arc"
+    elif "senat" in u_lower:
+        matched_key = "senat"
+    elif "jedi" in u_lower:
+        matched_key = "jedi"
+    elif "clone" in u_lower or "regiment" in u_lower:
+        matched_key = "clone"
+
+    roles = []
+    if matched_key and matched_key in UNIT_ROLES:
+        info = UNIT_ROLES[matched_key]
+        target_id = info["stellv"] if is_stellv else info["leiter"]
+        r = guild.get_role(target_id)
+        if r:
+            roles.append(r)
+        # Wenn man sich als Stellv. bewirbt, soll auch der Einheitsleiter benachrichtigt werden:
+        if is_stellv:
+            r_leiter = guild.get_role(info["leiter"])
+            if r_leiter and r_leiter not in roles:
+                roles.append(r_leiter)
+    else:
+        # Fallback über Namenssuche
+        for r in guild.roles:
+            r_name = r.name.lower()
+            if ("leiter" in r_name or "leitung" in r_name) and any(w in r_name for w in u_lower.split() if len(w) >= 3):
+                roles.append(r)
+                break
+    return roles
 
 
 # ==========================================
@@ -105,26 +382,26 @@ class BaseTicketModal(ui.Modal):
 
         elif ticket_type == "skin":
             self.skin_ic = ui.TextInput(
-                label="IC-Name & Rang",
+                label="Ingame-Name & Rang",
                 placeholder="z. B. CT-5555 Fives | Captain",
                 max_length=100,
                 required=True
             )
-            self.skin_model = ui.TextInput(
-                label="Gewünschtes Rüstungs-Modell",
-                placeholder="z. B. Phase 2 Klon, ARC Rüstung, ARF, Pilot...",
+            self.skin_unit = ui.TextInput(
+                label="Einheit",
+                placeholder="z. B. 605th Bataillon, 27st, Republic Navy...",
                 max_length=100,
                 required=True
             )
-            self.skin_details = ui.TextInput(
-                label="Erste Notizen / Wünsche (Optional)",
+            self.skin_notes = ui.TextInput(
+                label="Erste Notiz / Wünsche (Optional)",
                 style=discord.TextStyle.paragraph,
-                placeholder="Attachments, Einheitenfarben und Vorlagen wählst du gleich im Ticket per Dropdown!",
+                placeholder="Erste Ideen oder Notizen zum Skin...",
                 required=False
             )
             self.add_item(self.skin_ic)
-            self.add_item(self.skin_model)
-            self.add_item(self.skin_details)
+            self.add_item(self.skin_unit)
+            self.add_item(self.skin_notes)
 
     async def on_submit(self, interaction: discord.Interaction):
         try:
@@ -147,51 +424,48 @@ class BaseTicketModal(ui.Modal):
             clean_name = interaction.user.name.lower().replace(" ", "-")[:15]
             channel_name = f"{prefix}-{clean_name}"
 
-            # Rollen ermitteln, die gepingt und berechtigt werden sollen
+            # Rollen und Member ermitteln, die gepingt und berechtigt werden sollen
             roles_to_ping = []
+            members_to_ping = []
 
             if self.ticket_type == "support":
-                r_id = cfg.get("ticket_role_support") or ROLE_ID_SUPPORT
-                r = guild.get_role(r_id)
-                if r: roles_to_ping.append(r)
-            elif self.ticket_type == "team":
-                # AlDarkVikex: Bei Team Bewerbung Team Leitung sowie Stellv.
-                tl_id = cfg.get("ticket_role_team") or ROLE_ID_TEAM_LEITUNG
-                r1 = guild.get_role(tl_id)
-                r2 = guild.get_role(ROLE_ID_STELLV_TEAM_LEITUNG)
-                if r1 and r1 not in roles_to_ping: roles_to_ping.append(r1)
-                if r2 and r2 not in roles_to_ping: roles_to_ping.append(r2)
+                # User: "bei den Support-Tickets soll einfach das gesamte Team markiert werden"
+                r_team = guild.get_role(ROLE_ID_TEAM)
+                if r_team: roles_to_ping.append(r_team)
+                r_sup = guild.get_role(ROLE_ID_SUPPORT)
+                if r_sup and r_sup not in roles_to_ping: roles_to_ping.append(r_sup)
+
+            elif self.ticket_type in ["team", "bauteam", "eventteam"]:
+                # User: "Bei Bewerbungen soll bitte also Team Bewerbung Eventteam und Bauteam die Teamleitung und Leitung und stellvertretende Leitung markiert werden"
+                r_leitung = guild.get_role(ROLE_ID_LEITUNG)
+                r_tl = guild.get_role(ROLE_ID_TEAM_LEITUNG)
+                r_stellv_tl = guild.get_role(ROLE_ID_STELLV_TEAM_LEITUNG)
+                for r in [r_leitung, r_tl, r_stellv_tl]:
+                    if r and r not in roles_to_ping:
+                        roles_to_ping.append(r)
+
             elif self.ticket_type == "einheit":
-                # AlDarkVikex: Für Einheit bewerben Projektleitung & Fraktionsteam
+                # User: "bei einheits Bewerbung haben wir jetzt neue Rollen erstellt da soll man halt ja die Einheit auswählen und dann wird auch passend die Einheit mit markiert"
                 r_leitung = guild.get_role(ROLE_ID_LEITUNG)
                 r_fraktion = guild.get_role(ROLE_ID_FRAKTIONSVERWALTUNG)
                 if r_leitung and r_leitung not in roles_to_ping: roles_to_ping.append(r_leitung)
                 if r_fraktion and r_fraktion not in roles_to_ping: roles_to_ping.append(r_fraktion)
 
-                # Optionale Admin-Konfigurationsrolle
-                if cfg.get("ticket_role_einheit"):
-                    r_custom = guild.get_role(cfg["ticket_role_einheit"])
-                    if r_custom and r_custom not in roles_to_ping: roles_to_ping.append(r_custom)
-
-                # AlDarkVikex: Für Stellv. zusätzlich der jeweilige Einheitsleiter
                 pos_lower = self.position.value.lower()
                 is_stellv = any(k in pos_lower for k in ["stellv", "vize", "2.", "zweiter", "co"])
-                if is_stellv:
-                    el_role = get_unit_leader_role(guild, self.einheit.value)
-                    if el_role and el_role not in roles_to_ping:
-                        roles_to_ping.append(el_role)
-            elif self.ticket_type == "bauteam":
-                r_id = cfg.get("ticket_role_bauteam") or ROLE_ID_TEAM_LEITUNG
-                r = guild.get_role(r_id)
-                if r: roles_to_ping.append(r)
-            elif self.ticket_type == "eventteam":
-                r_id = cfg.get("ticket_role_eventteam") or ROLE_ID_TEAM_LEITUNG
-                r = guild.get_role(r_id)
-                if r: roles_to_ping.append(r)
+                unit_roles = resolve_unit_roles(guild, self.einheit.value, is_stellv)
+                for ur in unit_roles:
+                    if ur not in roles_to_ping:
+                        roles_to_ping.append(ur)
+
             elif self.ticket_type == "skin":
+                # User: "Und bei den Skins bitte den User-Ping, der kümmert sich drum. @aldarkvikex"
+                aldarkvikex = guild.get_member(USER_ID_ALDARKVIKEX)
+                if aldarkvikex:
+                    members_to_ping.append(aldarkvikex)
                 r_id = cfg.get("ticket_role_skin") or ROLE_ID_TEAM_LEITUNG
                 r = guild.get_role(r_id)
-                if r: roles_to_ping.append(r)
+                if r and r not in roles_to_ping: roles_to_ping.append(r)
 
             # Bot Member ermitteln
             me = guild.me or guild.get_member(self.bot.user.id)
@@ -206,6 +480,8 @@ class BaseTicketModal(ui.Modal):
 
             for r in roles_to_ping:
                 overwrites[r] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, attach_files=True)
+            for m in members_to_ping:
+                overwrites[m] = discord.PermissionOverwrite(read_messages=True, view_channel=True, send_messages=True, attach_files=True)
 
             ticket_channel = await guild.create_text_channel(
                 name=channel_name,
@@ -233,12 +509,11 @@ class BaseTicketModal(ui.Modal):
                     f"🎯 **Konzept & Pläne:**\n{self.konzept.value}"
                 )
             elif self.ticket_type == "skin":
-                details_text = self.skin_details.value.strip() if self.skin_details.value else "*Keine zusätzlichen Anmerkungen*"
+                notes_text = self.skin_notes.value.strip() if self.skin_notes.value else "*Keine besonderen Notizen*"
                 reason_summary = (
-                    f"👤 **IC-Name & Rang:** {self.skin_ic.value}\n"
-                    f"🪖 **Rüstungs-Modell:** {self.skin_model.value}\n"
-                    f"📝 **Erste Notizen:** {details_text}\n\n"
-                    f"💡 *Attachments, Einheitenfarben und Vorlagen werden unten im Chat konfiguriert.*"
+                    f"👤 **Ingame-Name & Rang:** {self.skin_ic.value}\n"
+                    f"🛡️ **Einheit:** {self.skin_unit.value}\n"
+                    f"📝 **Erste Notiz:** {notes_text}"
                 )
 
             # In DB speichern
@@ -264,98 +539,55 @@ class BaseTicketModal(ui.Modal):
             embed.set_footer(text=f"ROA Support • {DEV_FOOTER}")
 
             view = TicketControlView(self.bot, self.db)
-            ping_content = f"{interaction.user.mention} {' '.join(r.mention for r in roles_to_ping)}".strip()
+            pings = [interaction.user.mention]
+            for r in roles_to_ping:
+                pings.append(r.mention)
+            for m in members_to_ping:
+                pings.append(m.mention)
+            ping_content = " ".join(pings).strip()
+
             control_msg = await ticket_channel.send(content=ping_content, embed=embed, view=view)
             try:
                 await control_msg.pin()
             except Exception:
                 pass
 
-            # Spezielle Vorlagen & Farbtabellen für Custom Skins
+            # Log: Neues Ticket eröffnet
+            log_chan_id = cfg.get("ticket_logs_channel_id")
+            if log_chan_id:
+                l_chan = guild.get_channel(log_chan_id)
+                if l_chan:
+                    log_embed = discord.Embed(
+                        title=f"🎫 Neues Ticket eröffnet: #{ticket_channel.name}",
+                        color=COLOR_SUCCESS,
+                        timestamp=datetime.now()
+                    )
+                    log_embed.add_field(name="Ersteller", value=f"{interaction.user.mention} (`{interaction.user.id}`)", inline=True)
+                    log_embed.add_field(name="Kategorie", value=f"{cat_info['emoji']} {cat_info['label']}", inline=True)
+                    log_embed.add_field(name="Kanal", value=ticket_channel.mention, inline=True)
+                    log_embed.add_field(name="Eingereichte Angaben", value=reason_summary[:1000], inline=False)
+                    log_embed.set_footer(text=f"Ticket-ID: {ticket_channel.id} • {DEV_FOOTER}")
+                    try:
+                        await l_chan.send(embed=log_embed)
+                    except Exception as e:
+                        logger.error(f"Konnte Ticket-Erstellungslog nicht senden: {e}")
+
+            # Spezieller Schritt-für-Schritt Konfigurator für Custom Skins (Kein Bilder-Spam am Anfang!)
             if self.ticket_type == "skin":
-                skins_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skins")
-
-                guide_embed = discord.Embed(
-                    title="🎨 Offizielle ROA Custom-Skin Vorlagen & Farbvorgaben",
-                    description=(
-                        "Willkommen im Design-Department der **Republic of Aurek**!\n\n"
-                        "📌 **Offizielle Vorgabe der Serverleitung:**\n"
-                        "> *„Ihr könnt euren Skin frei gestalten – Voraussetzung ist jedoch die Verwendung der offiziellen Einheitenfarben, damit man im RP sofort sieht, zu welcher Einheit ihr gehört!“*\n\n"
-                        "📥 **Alle Vorlagen und Farbtabellen wurden für dich unten angehängt.**\n"
-                        "Du kannst die Bilder direkt herunterladen, bemalen und deine fertige Textur hier hochladen!\n\n"
-                        "👇 **Nutze das Menü unten**, um einzelne Vorlagen oder Details aufzurufen:"
-                    ),
-                    color=COLOR_PRIMARY
-                )
-                guide_embed.add_field(
-                    name="🛡️ Infanterie & Spezialfarben",
-                    value=(
-                        "• **27st:** `#2A8B7A`\n"
-                        "• **605th:** `#2412AE`\n"
-                        "• **ST (Schocktruppen):** `#851E1E`\n"
-                        "• **Medic:** `#033A06`\n"
-                        "• **EC:** `#C87B38`\n"
-                        "• **Flametrooper:** `#9B5F2B`\n"
-                        "• **Kamino:** `#474747` | **K9:** `#6C6C6C`"
-                    ),
-                    inline=True
-                )
-                guide_embed.add_field(
-                    name="✈️ Staffeln & Flotte",
-                    value=(
-                        "• **Blaustaffel:** `#391FFF`\n"
-                        "• **Goldstaffel:** `#D4AF37`\n"
-                        "• **Schattenstaffel:** `#3A3A3A`\n"
-                        "• **Senat Commando:** `#5A5CFF`\n"
-                        "• **Clone Regement:** `#CFCFCF`"
-                    ),
-                    inline=True
-                )
-                guide_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
-
-                # 1. Interaktiver Skin-Konfigurator mit Dropdown-Menüs
                 config_embed = discord.Embed(
-                    title="⚙️ Interaktiver Skin-Konfigurator",
+                    title="⚙️ Custom Skin Konfiguration — Schritt 1 & 2",
                     description=(
-                        "Wähle hier direkt deine Konfiguration über die Menüs aus:\n\n"
-                        "1️⃣ **Rüstungs-Modell** — Klon Phase 2, ARC mit Gear, ARF, Pilot\n"
-                        "2️⃣ **Attachments** — Pauldron, Kama, Visor, Pouches (Mehrfachauswahl)\n"
-                        "3️⃣ **Einheit & Farbauswahl** — Offizielle HEX-Farben aller 13 Fraktionen\n\n"
-                        "Deine Auswahl wird automatisch für das Team im Ticket festgehalten!"
+                        f"Willkommen im Design-Department, {interaction.user.mention}!\n\n"
+                        f"Wähle bitte unten dein **Rüstungs-Modell** und deine **Attachments** aus.\n"
+                        f"Sobald du beides ausgewählt hast, sendet dir der Bot automatisch die passende Bildvorlage "
+                        f"und die offiziellen **Einheiten-Farbtabellen**!\n\n"
+                        f"🛠️ **Zuständiger Ansprechpartner:** <@{USER_ID_ALDARKVIKEX}>"
                     ),
                     color=COLOR_PRIMARY
                 )
                 config_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
-                config_view = SkinConfiguratorView()
-                await ticket_channel.send(embed=config_embed, view=config_view)
-
-                # 2. Interaktive Galerie-Vorschau
-                gallery_view = SkinGalleryView()
-                await ticket_channel.send(embed=guide_embed, view=gallery_view)
-
-                # Vorlagen & Farbtabellen als Dateien anhängen
-                template_files = []
-                for fn in ["template_phase2.jpg", "template_arc.jpg", "template_arf.jpg", "template_pilot.jpg", "template_attachments.jpg"]:
-                    fp = os.path.join(skins_dir, fn)
-                    if os.path.exists(fp):
-                        template_files.append(discord.File(fp, filename=fn))
-
-                color_files = []
-                for fn in ["colors_part1.jpg", "colors_part2.jpg"]:
-                    fp = os.path.join(skins_dir, fn)
-                    if os.path.exists(fp):
-                        color_files.append(discord.File(fp, filename=fn))
-
-                if template_files:
-                    await ticket_channel.send(
-                        content="📁 **Offizielle Rüstungs-Vorlagen & Attachments (Antippen / Rechtsklick zum Speichern):**",
-                        files=template_files
-                    )
-                if color_files:
-                    await ticket_channel.send(
-                        content="🎨 **Offizielle Einheiten-Farbtabellen (HEX-Werte):**",
-                        files=color_files
-                    )
+                step_view = SkinStepConfiguratorView(unit_name=self.skin_unit.value)
+                await ticket_channel.send(embed=config_embed, view=step_view)
 
             await interaction.followup.send(
                 f"✅ Dein Ticket wurde erfolgreich erstellt: {ticket_channel.mention}",
@@ -425,9 +657,29 @@ class AddUserModal(ui.Modal, title="User zum Ticket hinzufügen"):
         await self.channel.send(f"➕ {interaction.user.mention} hat {member.mention} zum Ticket hinzugefügt.")
         await interaction.followup.send(f"✅ {member.mention} wurde erfolgreich zum Ticket hinzugefügt.", ephemeral=True)
 
+        # Log: User hinzugefügt
+        cfg = await self.db.get_settings(interaction.guild_id)
+        log_channel_id = cfg.get("ticket_logs_channel_id")
+        if log_channel_id:
+            log_chan = interaction.guild.get_channel(log_channel_id)
+            if log_chan:
+                add_log = discord.Embed(
+                    title=f"➕ User zu Ticket hinzugefügt: #{self.channel.name}",
+                    color=COLOR_PRIMARY,
+                    timestamp=datetime.now()
+                )
+                add_log.add_field(name="Hinzugefügt von", value=interaction.user.mention, inline=True)
+                add_log.add_field(name="Nutzer", value=member.mention, inline=True)
+                add_log.add_field(name="Kanal", value=self.channel.mention, inline=True)
+                add_log.set_footer(text=f"Ticket-ID: {self.channel.id} • {DEV_FOOTER}")
+                try:
+                    await log_chan.send(embed=add_log)
+                except Exception:
+                    pass
+
 
 # ==========================================
-# 3. MODAL: TICKET SCHLIESSEN (PFLICHTBEGRÜNDUNG)
+# 3. MODAL: TICKET SCHLIESSEN (PFLICHTBEGRÜNDUNG & HTML-TRANSKRIPT)
 # ==========================================
 class CloseReasonModal(ui.Modal, title="Ticket schließen – Begründung"):
     reason = ui.TextInput(
@@ -456,19 +708,13 @@ class CloseReasonModal(ui.Modal, title="Ticket schließen – Begründung"):
             await interaction.followup.send("❌ Ticket-Daten nicht in der Datenbank gefunden.", ephemeral=True)
             return
 
-        # 1. Transkript erstellen
-        messages = []
-        async for m in channel.history(limit=500, oldest_first=True):
-            time_str = m.created_at.strftime("%Y-%m-%d %H:%M:%S")
-            content = m.content or ""
-            if m.embeds:
-                content += " [Embed]"
-            if m.attachments:
-                content += f" [Dateien: {', '.join(a.url for a in m.attachments)}]"
-            messages.append(f"[{time_str}] {m.author} ({m.author.id}): {content}")
+        # 1. HTML-Transkript erstellen
+        raw_messages = []
+        async for m in channel.history(limit=1000, oldest_first=True):
+            raw_messages.append(m)
 
-        transcript_text = "\n".join(messages)
-        transcript_file = discord.File(io.BytesIO(transcript_text.encode("utf-8")), filename=f"transcript-{channel.name}.txt")
+        html_str = build_html_transcript(channel, raw_messages, ticket_data, closer, close_reason)
+        transcript_file = discord.File(io.BytesIO(html_str.encode("utf-8")), filename=f"transcript-{channel.name}.html")
 
         # 2. Bewertung an den Ersteller senden
         creator = guild.get_member(self.ticket_creator_id)
@@ -488,30 +734,55 @@ class CloseReasonModal(ui.Modal, title="Ticket schließen – Begründung"):
             except Exception as e:
                 logger.warning(f"Konnte Bewertungs-DM nicht an {creator} senden: {e}")
 
-        # 3. Log-Eintrag posten
         cfg = await self.db.get_settings(guild.id)
+
+        # 3. HTML-Transkript in den Transkripte & Bewertungs-Kanal senden
+        ratings_channel_id = cfg.get("ticket_ratings_channel_id")
+        if ratings_channel_id:
+            r_chan = guild.get_channel(ratings_channel_id)
+            if r_chan:
+                t_embed = discord.Embed(
+                    title=f"📑 HTML-Transkript archiviert: #{channel.name}",
+                    description=(
+                        f"Das vollständige Chat-Protokoll wurde als interaktive HTML-Datei gesichert.\n"
+                        f"Lade die Datei herunter und öffne sie im Browser, um den Chatverlauf 1:1 einzusehen."
+                    ),
+                    color=COLOR_PRIMARY,
+                    timestamp=datetime.now()
+                )
+                t_embed.add_field(name="Ersteller", value=f"<@{self.ticket_creator_id}>", inline=True)
+                t_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
+                t_embed.add_field(name="Nachrichten", value=f"{len(raw_messages)} Nachrichten", inline=True)
+                t_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
+                t_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
+                try:
+                    await r_chan.send(embed=t_embed, file=transcript_file)
+                except Exception as e:
+                    logger.error(f"Fehler beim Senden des HTML-Transkripts: {e}")
+
+        # 4. Schließungs-Log in den Ticket-Logs Kanal senden
         log_channel_id = cfg.get("ticket_logs_channel_id")
         if log_channel_id:
             log_chan = guild.get_channel(log_channel_id)
             if log_chan:
                 log_embed = discord.Embed(
-                    title=f"📁 Ticket geschlossen: #{channel.name}",
+                    title=f"🔒 Ticket geschlossen: #{channel.name}",
                     color=COLOR_WARNING,
                     timestamp=datetime.now()
                 )
                 log_embed.add_field(name="Ersteller", value=f"<@{self.ticket_creator_id}>", inline=True)
                 log_embed.add_field(name="Geschlossen von", value=closer.mention, inline=True)
                 log_embed.add_field(name="Ticket-Typ", value=f"`{ticket_data.get('ticket_type', 'Unbekannt')}`", inline=True)
-                log_embed.add_field(name="Ursprüngliche Begründung", value=ticket_data.get("reason", "Keine")[:500], inline=False)
+                if ticket_data.get("claimed_by_id"):
+                    log_embed.add_field(name="Bearbeitet von", value=f"<@{ticket_data['claimed_by_id']}>", inline=True)
                 log_embed.add_field(name="Schließungsbegründung", value=f"`{close_reason}`", inline=False)
                 log_embed.set_footer(text=f"Ticket-ID: {channel.id} • {DEV_FOOTER}")
-
                 try:
-                    await log_chan.send(embed=log_embed, file=transcript_file)
+                    await log_chan.send(embed=log_embed)
                 except Exception as e:
                     logger.error(f"Fehler beim Senden des Ticket-Logs: {e}")
 
-        # 4. In DB löschen und Channel löschen
+        # 5. In DB löschen und Channel löschen
         await self.db.delete_ticket(channel.id)
         await interaction.followup.send("🔒 Ticket wird geschlossen und archiviert...")
         await channel.delete(reason=f"Ticket geschlossen von {closer}: {close_reason}")
@@ -576,6 +847,27 @@ class TicketControlView(ui.View):
         )
         await interaction.response.send_message(embed=embed)
 
+        # Log: Ticket übernommen in ticket_logs_channel_id
+        cfg = await self.db.get_settings(interaction.guild_id)
+        log_channel_id = cfg.get("ticket_logs_channel_id")
+        if log_channel_id:
+            log_chan = interaction.guild.get_channel(log_channel_id)
+            if log_chan:
+                claim_log = discord.Embed(
+                    title=f"✋ Ticket übernommen: #{interaction.channel.name}",
+                    description=f"{interaction.user.mention} hat die Bearbeitung dieses Tickets übernommen.",
+                    color=COLOR_PRIMARY,
+                    timestamp=datetime.now()
+                )
+                claim_log.add_field(name="Bearbeiter", value=interaction.user.mention, inline=True)
+                claim_log.add_field(name="Ersteller", value=f"<@{ticket.get('user_id')}>", inline=True)
+                claim_log.add_field(name="Ticket-Kanal", value=interaction.channel.mention, inline=True)
+                claim_log.set_footer(text=f"Ticket-ID: {interaction.channel.id} • {DEV_FOOTER}")
+                try:
+                    await log_chan.send(embed=claim_log)
+                except Exception as e:
+                    logger.error(f"Konnte Claim-Log nicht senden: {e}")
+
     @ui.button(label="Weiterleiten", style=discord.ButtonStyle.primary, emoji="🔄", custom_id="ticket_transfer")
     async def transfer_ticket(self, interaction: discord.Interaction, button: ui.Button):
         if not await self._is_staff_or_admin(interaction):
@@ -617,6 +909,26 @@ class TicketControlView(ui.View):
             )
             ping = dept_role.mention if dept_role else ""
             await select_interaction.response.send_message(content=ping, embed=embed)
+
+            # Log: Weitergeleitet
+            log_channel_id = cfg.get("ticket_logs_channel_id")
+            if log_channel_id:
+                log_chan = interaction.guild.get_channel(log_channel_id)
+                if log_chan:
+                    trans_log = discord.Embed(
+                        title=f"🔄 Ticket weitergeleitet: #{interaction.channel.name}",
+                        description=f"Ticket wurde von {interaction.user.mention} an **{label}** weitergeleitet.",
+                        color=COLOR_PRIMARY,
+                        timestamp=datetime.now()
+                    )
+                    trans_log.add_field(name="Weitergeleitet von", value=interaction.user.mention, inline=True)
+                    trans_log.add_field(name="Neue Abteilung", value=label, inline=True)
+                    trans_log.add_field(name="Ticket-Kanal", value=interaction.channel.mention, inline=True)
+                    trans_log.set_footer(text=f"Ticket-ID: {interaction.channel.id} • {DEV_FOOTER}")
+                    try:
+                        await log_chan.send(embed=trans_log)
+                    except Exception:
+                        pass
 
         select.callback = select_callback
         view.add_item(select)
@@ -722,9 +1034,9 @@ class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
 
 
 # ==========================================
-# 6. VIEW: SKIN KONFIGURATOR MIT DROPDOWNS
+# 6. VIEW: SCHRITT-FÜR-SCHRITT SKIN KONFIGURATOR
 # ==========================================
-class ArmorModelSelect(ui.Select):
+class SkinModelSelect(ui.Select):
     def __init__(self):
         options = [
             discord.SelectOption(label="Phase 2 Rüstung (Standard Klon)", value="Phase 2 Rüstung", emoji="🪖", description="Standard Phase 2 Klon-Rüstung"),
@@ -732,14 +1044,15 @@ class ArmorModelSelect(ui.Select):
             discord.SelectOption(label="ARF Rüstung", value="ARF Rüstung", emoji="🔍", description="Advanced Recon Force"),
             discord.SelectOption(label="Piloten Rüstung", value="Piloten Rüstung", emoji="✈️", description="Flotte & Starfighter Pilotenhelm"),
         ]
-        super().__init__(placeholder="1️⃣ Rüstungs-Modell auswählen...", options=options, custom_id="skin_model_select", row=0)
+        super().__init__(placeholder="1️⃣ Welches Rüstungsmodell möchtest du?", options=options, custom_id="step_skin_model", row=0)
 
     async def callback(self, interaction: discord.Interaction):
-        choice = self.values[0]
-        await interaction.response.send_message(f"🪖 **Rüstungs-Modell ausgewählt:** `{choice}`", ephemeral=False)
+        view: SkinStepConfiguratorView = self.view
+        view.selected_model = self.values[0]
+        await view.check_and_deliver(interaction)
 
 
-class AttachmentsSelect(ui.Select):
+class SkinAttachmentsSelect(ui.Select):
     def __init__(self):
         options = [
             discord.SelectOption(label="Pauldron (Schulterpanzer)", value="Pauldron", emoji="🛡️"),
@@ -752,43 +1065,91 @@ class AttachmentsSelect(ui.Select):
             discord.SelectOption(label="Holster & Pistolentaschen", value="Holster", emoji="🔫"),
             discord.SelectOption(label="Keine Attachments (Clean)", value="Keine", emoji="⚪"),
         ]
-        super().__init__(placeholder="2️⃣ Gewünschte Attachments auswählen (Mehrfachauswahl)...", options=options, min_values=1, max_values=6, custom_id="skin_attach_select", row=1)
+        super().__init__(placeholder="2️⃣ Welche Attachments möchtest du dazu?", options=options, min_values=1, max_values=6, custom_id="step_skin_attach", row=1)
 
     async def callback(self, interaction: discord.Interaction):
-        choices = ", ".join(self.values)
-        await interaction.response.send_message(f"🎒 **Attachments ausgewählt:** `{choices}`", ephemeral=False)
+        view: SkinStepConfiguratorView = self.view
+        view.selected_attachments = self.values
+        await view.check_and_deliver(interaction)
 
 
-class UnitColorSelect(ui.Select):
-    def __init__(self):
-        options = [
-            discord.SelectOption(label="27st Blackpanther (#2A8B7A)", value="27st (#2A8B7A)", emoji="🟢", description="HEX: #2A8B7A"),
-            discord.SelectOption(label="605th Bataillon (#2412AE)", value="605th (#2412AE)", emoji="🔵", description="HEX: #2412AE"),
-            discord.SelectOption(label="Schocktruppen / ST (#851E1E)", value="ST (#851E1E)", emoji="🔴", description="HEX: #851E1E"),
-            discord.SelectOption(label="27st Medical Corps (#033A06)", value="Medic (#033A06)", emoji="🟢", description="HEX: #033A06"),
-            discord.SelectOption(label="Engineering Company / EC (#C87B38)", value="EC (#C87B38)", emoji="🟠", description="HEX: #C87B38"),
-            discord.SelectOption(label="Flametrooper (#9B5F2B)", value="Flametrooper (#9B5F2B)", emoji="🟤", description="HEX: #9B5F2B"),
-            discord.SelectOption(label="Kamino (#474747)", value="Kamino (#474747)", emoji="⚫", description="HEX: #474747"),
-            discord.SelectOption(label="K9 (#6C6C6C)", value="K9 (#6C6C6C)", emoji="⚪", description="HEX: #6C6C6C"),
-            discord.SelectOption(label="Blaustaffel (#391FFF)", value="Blaustaffel (#391FFF)", emoji="🔷", description="HEX: #391FFF"),
-            discord.SelectOption(label="Goldstaffel (#D4AF37)", value="Goldstaffel (#D4AF37)", emoji="🟡", description="HEX: #D4AF37"),
-            discord.SelectOption(label="Schattenstaffel (#3A3A3A)", value="Schattenstaffel (#3A3A3A)", emoji="⬛", description="HEX: #3A3A3A"),
-            discord.SelectOption(label="Senat Commando (#5A5CFF)", value="Senat Commando (#5A5CFF)", emoji="🔹", description="HEX: #5A5CFF"),
-            discord.SelectOption(label="Clone Regement (#CFCFCF)", value="Clone Regement (#CFCFCF)", emoji="🔘", description="HEX: #CFCFCF"),
-        ]
-        super().__init__(placeholder="3️⃣ Einheit & Einheitenfarbe (HEX) auswählen...", options=options, custom_id="skin_color_select", row=2)
-
-    async def callback(self, interaction: discord.Interaction):
-        choice = self.values[0]
-        await interaction.response.send_message(f"🎨 **Einheit & Farbauswahl festgelegt:** `{choice}`", ephemeral=False)
-
-
-class SkinConfiguratorView(ui.View):
-    def __init__(self):
+class SkinStepConfiguratorView(ui.View):
+    def __init__(self, unit_name: str = ""):
         super().__init__(timeout=None)
-        self.add_item(ArmorModelSelect())
-        self.add_item(AttachmentsSelect())
-        self.add_item(UnitColorSelect())
+        self.unit_name = unit_name
+        self.selected_model = None
+        self.selected_attachments = None
+
+        self.add_item(SkinModelSelect())
+        self.add_item(SkinAttachmentsSelect())
+
+    async def check_and_deliver(self, interaction: discord.Interaction):
+        if not self.selected_model or not self.selected_attachments:
+            if self.selected_model and not self.selected_attachments:
+                await interaction.response.send_message(
+                    f"🪖 **Rüstungsmodell ausgewählt:** `{self.selected_model}`\n👉 Wähle bitte jetzt noch deine gewünschten Attachments im Menü!",
+                    ephemeral=True
+                )
+            elif self.selected_attachments and not self.selected_model:
+                att_str = ", ".join(self.selected_attachments)
+                await interaction.response.send_message(
+                    f"🎒 **Attachments ausgewählt:** `{att_str}`\n👉 Wähle bitte jetzt noch dein Rüstungsmodell im Menü!",
+                    ephemeral=True
+                )
+            return
+
+        att_str = ", ".join(self.selected_attachments)
+        await interaction.response.send_message(
+            f"✅ **Konfiguration ausgewählt:**\n"
+            f"• **Modell:** `{self.selected_model}`\n"
+            f"• **Attachments:** `{att_str}`\n\n"
+            f"Die passenden Vorlagen und Farbtabellen werden sofort geladen...",
+            ephemeral=False
+        )
+
+        skins_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skins")
+        files_to_send = []
+
+        model_file_map = {
+            "Phase 2 Rüstung": "template_phase2.jpg",
+            "ARC Rüstung mit Gear": "template_arc.jpg",
+            "ARF Rüstung": "template_arf.jpg",
+            "Piloten Rüstung": "template_pilot.jpg"
+        }
+        mf = model_file_map.get(self.selected_model, "template_phase2.jpg")
+        mf_path = os.path.join(skins_dir, mf)
+        if os.path.exists(mf_path):
+            files_to_send.append(discord.File(mf_path, filename=mf))
+
+        if "Keine" not in self.selected_attachments:
+            att_path = os.path.join(skins_dir, "template_attachments.jpg")
+            if os.path.exists(att_path):
+                files_to_send.append(discord.File(att_path, filename="template_attachments.jpg"))
+
+        for cf in ["colors_part1.jpg", "colors_part2.jpg"]:
+            cf_path = os.path.join(skins_dir, cf)
+            if os.path.exists(cf_path):
+                files_to_send.append(discord.File(cf_path, filename=cf))
+
+        unit_hint = f"deiner Einheit ({self.unit_name})" if self.unit_name else "deiner Einheit"
+        deliver_embed = discord.Embed(
+            title="🎨 Deine Vorlagen & Einheiten-Farbtabellen",
+            description=(
+                f"Hier sind deine offiziellen Vorlagen für **{self.selected_model}** mit **{att_str}**!\n\n"
+                f"📌 **Wichtige Vorgabe:**\n"
+                f"> *Verwende bitte die offiziellen Farben {unit_hint}, "
+                f"damit man im RP sofort deine Zugehörigkeit erkennt!*\n\n"
+                f"📥 **Anleitung:**\n"
+                f"1. Lade die unten angehängten Bilder herunter.\n"
+                f"2. Gestalte deine Textur passend zu deiner Einheit.\n"
+                f"3. Lade die fertige Datei oder den Textur-Link hier im Ticket hoch.\n\n"
+                f"🛠️ **Zuständig für Prüfung und Umsetzung:** <@{USER_ID_ALDARKVIKEX}>"
+            ),
+            color=COLOR_SUCCESS
+        )
+        deliver_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
+
+        await interaction.channel.send(embed=deliver_embed, files=files_to_send)
 
 
 # ==========================================
@@ -891,7 +1252,7 @@ class Tickets(commands.Cog):
         self.bot.add_view(TicketLauncherView(self.bot, self.db))
         self.bot.add_view(TicketControlView(self.bot, self.db))
         self.bot.add_view(SkinGalleryView())
-        self.bot.add_view(SkinConfiguratorView())
+        self.bot.add_view(SkinStepConfiguratorView())
 
     skin_group = app_commands.Group(name="skin", description="Custom Skin Vorlagen und Einheitenfarben")
 

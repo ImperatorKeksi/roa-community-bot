@@ -406,6 +406,73 @@ class Voice(commands.Cog):
         embed.set_footer(text=f"ROA Voice-System • {DEV_FOOTER}")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    @voice_group.command(name="panel", description="Sendet das interaktive Voice-Steuerungs-Panel in den Chat deines Talks")
+    async def send_voice_panel(self, interaction: discord.Interaction):
+        """Sendet das Steuerungs-Panel manuell in den Chat des temporären Sprachkanals"""
+        voice_state = interaction.user.voice if hasattr(interaction.user, "voice") else None
+        target_channel = None
+        if isinstance(interaction.channel, discord.VoiceChannel):
+            target_channel = interaction.channel
+        elif voice_state and voice_state.channel:
+            target_channel = voice_state.channel
+
+        if not target_channel or not isinstance(target_channel, discord.VoiceChannel):
+            await interaction.response.send_message(
+                "❌ Du musst dich in einem Sprachkanal befinden oder den Befehl direkt im Textchat deines Sprachkanals ausführen.",
+                ephemeral=True
+            )
+            return
+
+        rec = await self.db.get_temp_voice(target_channel.id)
+        if not rec:
+            await interaction.response.send_message(
+                "❌ Dieser Sprachkanal ist kein registrierter temporärer Sprachkanal.",
+                ephemeral=True
+            )
+            return
+
+        is_owner = (interaction.user.id == rec["owner_id"]) or interaction.user.guild_permissions.administrator
+        if not is_owner:
+            await interaction.response.send_message(
+                f"❌ Nur der Kanal-Besitzer (<@{rec['owner_id']}>) oder Administratoren können das Panel anfordern.",
+                ephemeral=True
+            )
+            return
+
+        embed = discord.Embed(
+            title=f"🔊 Voice-Steuerungs-Panel — {target_channel.name}",
+            description=(
+                f"Willkommen in deinem persönlichen Sprachkanal, {interaction.user.mention}!\n\n"
+                f"Als **Kanal-Besitzer** hast du die volle Kontrolle über diesen Talk.\n"
+                f"Nutze die Buttons unten, um deine Einstellungen festzulegen:\n\n"
+                f"🔒 **Sperren** — Beitritt für alle anderen sperren\n"
+                f"🔓 **Entsperren** — Talk für alle wieder freigeben\n"
+                f"👻 **Verstecken** — Kanal in der Serverliste verbergen\n"
+                f"🌐 **Sichtbar** — Kanal wieder sichtbar machen\n"
+                f"✏️ **Name ändern** — Kanalbezeichnung anpassen\n"
+                f"👥 **User-Limit** — Maximale Teilnehmerzahl einstellen\n"
+                f"➕ **User einladen** — Bestimmte Freunde trotz Sperre berechtigen\n"
+                f"👢 **User kicken** — Unerwünschte Nutzer entfernen & blockieren\n\n"
+                f"👑 **Besitzer:** <@{rec['owner_id']}>\n"
+                f"📊 **Status:** 👥 Max. {target_channel.user_limit if target_channel.user_limit > 0 else 'Unbegrenzt'}"
+            ),
+            color=COLOR_PRIMARY,
+            timestamp=datetime.now()
+        )
+        embed.add_field(
+            name="🛠️ Entwicklung",
+            value=f"Programmiert von {DEV_MENTION}",
+            inline=False
+        )
+        embed.set_footer(text=f"ROA Voice-System • {DEV_FOOTER}")
+
+        view = VoiceControlView(self.bot, self.db)
+        try:
+            await target_channel.send(content=interaction.user.mention, embed=embed, view=view)
+            await interaction.response.send_message("✅ Das Steuerungs-Panel wurde in den Sprachkanal-Chat gesendet!", ephemeral=True)
+        except Exception as e:
+            await interaction.response.send_message(f"❌ Fehler beim Senden des Panels: {e}", ephemeral=True)
+
 
 async def setup(bot: commands.Bot):
     db: Database = bot.db  # type: ignore

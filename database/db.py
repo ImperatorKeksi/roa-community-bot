@@ -68,7 +68,8 @@ class Database:
                     birthday_channel_id INTEGER,
                     birthday_role_id INTEGER,
                     birthday_message_id INTEGER,
-                    github_url TEXT
+                    github_url TEXT,
+                    server_logs_channel_id INTEGER
                 )
             """)
 
@@ -84,7 +85,9 @@ class Database:
                 ("birthday_role_id", "INTEGER"),
                 ("birthday_message_id", "INTEGER"),
                 ("github_url", "TEXT"),
-                ("skin_template_url", "TEXT")
+                ("skin_template_url", "TEXT"),
+                ("server_logs_channel_id", "INTEGER"),
+                ("ticket_transcripts_channel_id", "INTEGER")
             ]
             for col_name, col_type in columns_to_add:
                 try:
