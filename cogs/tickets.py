@@ -66,33 +66,34 @@ class BaseTicketModal(ui.Modal):
                 max_length=100,
                 required=True
             )
+            self.skin_model = ui.TextInput(
+                label="Rüstungs-Modell (ARC, Klon, ARF, Pilot)",
+                placeholder="z. B. Phase 2 Klon, ARC Rüstung, ARF, Pilot",
+                max_length=100,
+                required=True
+            )
+            self.skin_attachments = ui.TextInput(
+                label="Gewünschte Attachments",
+                placeholder="z. B. Pauldron, Kama, Visor, Pouches, Antenne...",
+                max_length=100,
+                required=True
+            )
             self.skin_einheit = ui.TextInput(
-                label="Einheit",
-                placeholder="z. B. 605th, 27st Blackpanther, Navy, Shock...",
+                label="Einheit & Farbauswahl (HEX)",
+                placeholder="z. B. 605th (#2412AE), 27st (#2A8B7A), ST (#851E1E)...",
                 max_length=100,
                 required=True
-            )
-            self.skin_klonart = ui.TextInput(
-                label="Klon-Art / Rüstungstyp",
-                placeholder="z. B. Normaler Klon (Phase 2), ARC Trooper, AVP, Pilot",
-                max_length=100,
-                required=True
-            )
-            self.skin_link = ui.TextInput(
-                label="Link zu Textur / Bild (Optional)",
-                placeholder="https://... oder lade es gleich hier im Ticket hoch",
-                required=False
             )
             self.skin_details = ui.TextInput(
-                label="Farbakzente & Besonderheiten",
+                label="Besonderheiten & Farbakzente",
                 style=discord.TextStyle.paragraph,
-                placeholder="Visor, Kama, Pauldron, Farbmuster, Wünsche...",
+                placeholder="Wo sollen Farbakzente hin? Textur-Link oder Datei gleich im Chat hochladen...",
                 required=True
             )
             self.add_item(self.skin_ic)
+            self.add_item(self.skin_model)
+            self.add_item(self.skin_attachments)
             self.add_item(self.skin_einheit)
-            self.add_item(self.skin_klonart)
-            self.add_item(self.skin_link)
             self.add_item(self.skin_details)
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -153,13 +154,12 @@ class BaseTicketModal(ui.Modal):
                     f"**Motivation:**\n{self.motivation.value}"
                 )
             elif self.ticket_type == "skin":
-                link_val = self.skin_link.value.strip() if self.skin_link.value else "*Kein Link (wird im Kanal hochgeladen)*"
                 reason_summary = (
                     f"👤 **IC-Name & Rang:** {self.skin_ic.value}\n"
-                    f"🛡️ **Einheit:** {self.skin_einheit.value}\n"
-                    f"🪖 **Klon-Art / Rüstung:** {self.skin_klonart.value}\n"
-                    f"🔗 **Textur- / Bild-Link:** {link_val}\n\n"
-                    f"🎨 **Besonderheiten & Farbakzente:**\n{self.skin_details.value}"
+                    f"🪖 **Rüstungs-Modell:** {self.skin_model.value}\n"
+                    f"🎒 **Gewünschte Attachments:** {self.skin_attachments.value}\n"
+                    f"🛡️ **Einheit & Farbauswahl:** {self.skin_einheit.value}\n\n"
+                    f"🎨 **Besonderheiten & Details:**\n{self.skin_details.value}"
                 )
 
             # In DB speichern
@@ -192,34 +192,74 @@ class BaseTicketModal(ui.Modal):
             except Exception:
                 pass
 
-            # Spezielle Anweisung & Vorlage für Custom Skins
+            # Spezielle Vorlagen & Farbtabellen für Custom Skins
             if self.ticket_type == "skin":
-                skin_embed = discord.Embed(
-                    title="🎨 Custom Skin – Vorlage & Datei-Upload",
+                skins_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skins")
+
+                guide_embed = discord.Embed(
+                    title="🎨 Offizielle ROA Custom-Skin Vorlagen & Farbvorgaben",
                     description=(
-                        "📸 **Datei- & Bild-Upload:**\n"
-                        "Bitte lade hier im Kanal deine Texturdateien (`.png`, `.vmt`, `.vtf`), "
-                        "deine Referenzbilder oder Screenshots **direkt als Dateianhang** hoch!\n\n"
-                        "📥 **Offizielle Skin-Vorlage:**\n"
-                        "Nutze gerne unsere Skin-Vorlage als Basis für deinen Entwurf. "
-                        "Das Custom-Skin-Team wird sich in Kürze mit dir abstimmen."
+                        "Willkommen im Design-Department der **Republic of Aurek**!\n\n"
+                        "📌 **Offizielle Vorgabe der Serverleitung:**\n"
+                        "> *„Ihr könnt euren Skin frei gestalten – Voraussetzung ist jedoch die Verwendung der offiziellen Einheitenfarben, damit man im RP sofort sieht, zu welcher Einheit ihr gehört!“*\n\n"
+                        "📥 **Alle Vorlagen und Farbtabellen wurden für dich unten angehängt.**\n"
+                        "Du kannst die Bilder direkt herunterladen, bemalen und deine fertige Textur hier hochladen!\n\n"
+                        "👇 **Nutze das Menü unten**, um einzelne Vorlagen oder Details aufzurufen:"
                     ),
                     color=COLOR_PRIMARY
                 )
-                skin_embed.set_footer(text=f"ROA Skin-Department • {DEV_FOOTER}")
+                guide_embed.add_field(
+                    name="🛡️ Infanterie & Spezialfarben",
+                    value=(
+                        "• **27st:** `#2A8B7A`\n"
+                        "• **605th:** `#2412AE`\n"
+                        "• **ST (Schocktruppen):** `#851E1E`\n"
+                        "• **Medic:** `#033A06`\n"
+                        "• **EC:** `#C87B38`\n"
+                        "• **Flametrooper:** `#9B5F2B`\n"
+                        "• **Kamino:** `#474747` | **K9:** `#6C6C6C`"
+                    ),
+                    inline=True
+                )
+                guide_embed.add_field(
+                    name="✈️ Staffeln & Flotte",
+                    value=(
+                        "• **Blaustaffel:** `#391FFF`\n"
+                        "• **Goldstaffel:** `#D4AF37`\n"
+                        "• **Schattenstaffel:** `#3A3A3A`\n"
+                        "• **Senat Commando:** `#5A5CFF`\n"
+                        "• **Clone Regement:** `#CFCFCF`"
+                    ),
+                    inline=True
+                )
+                guide_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
 
-                template_url = cfg.get("skin_template_url")
-                local_template_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skin_template.png")
+                gallery_view = SkinGalleryView()
+                await ticket_channel.send(embed=guide_embed, view=gallery_view)
 
-                if os.path.exists(local_template_path):
-                    template_file = discord.File(local_template_path, filename="skin_template.png")
-                    skin_embed.set_image(url="attachment://skin_template.png")
-                    await ticket_channel.send(embed=skin_embed, file=template_file)
-                elif template_url:
-                    skin_embed.set_image(url=template_url)
-                    await ticket_channel.send(embed=skin_embed)
-                else:
-                    await ticket_channel.send(embed=skin_embed)
+                # Vorlagen & Farbtabellen als Dateien anhängen
+                template_files = []
+                for fn in ["template_phase2.jpg", "template_arc.jpg", "template_arf.jpg", "template_pilot.jpg", "template_attachments.jpg"]:
+                    fp = os.path.join(skins_dir, fn)
+                    if os.path.exists(fp):
+                        template_files.append(discord.File(fp, filename=fn))
+
+                color_files = []
+                for fn in ["colors_part1.jpg", "colors_part2.jpg"]:
+                    fp = os.path.join(skins_dir, fn)
+                    if os.path.exists(fp):
+                        color_files.append(discord.File(fp, filename=fn))
+
+                if template_files:
+                    await ticket_channel.send(
+                        content="📁 **Offizielle Rüstungs-Vorlagen & Attachments (Antippen / Rechtsklick zum Speichern):**",
+                        files=template_files
+                    )
+                if color_files:
+                    await ticket_channel.send(
+                        content="🎨 **Offizielle Einheiten-Farbtabellen (HEX-Werte):**",
+                        files=color_files
+                    )
 
             await interaction.followup.send(
                 f"✅ Dein Ticket wurde erfolgreich erstellt: {ticket_channel.mention}",
@@ -586,7 +626,52 @@ class RatingFeedbackModal(ui.Modal, title="Bewertungs-Feedback"):
 
 
 # ==========================================
-# 6. VIEW: HAUPTPANEL IM DISCORD
+# 6. VIEW: SKIN VORLAGEN & FARBEN INTERAKTIV
+# ==========================================
+class SkinGallerySelect(ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(label="Phase 2 Rüstung (Klonkrieger)", value="template_phase2.jpg", emoji="🪖", description="Standard Phase 2 Klon-Rüstung"),
+            discord.SelectOption(label="ARC Rüstung mit Gear", value="template_arc.jpg", emoji="⚡", description="ARC Trooper mit kompletter Ausrüstung"),
+            discord.SelectOption(label="ARF Rüstung", value="template_arf.jpg", emoji="🔍", description="Advanced Recon Force Rüstung"),
+            discord.SelectOption(label="Piloten Rüstung", value="template_pilot.jpg", emoji="✈️", description="Flotte & Starfighter Pilotenhelm"),
+            discord.SelectOption(label="Attachments & Gear", value="template_attachments.jpg", emoji="🎒", description="Pauldron, Kama, Visor, Pouches"),
+            discord.SelectOption(label="Farbtabelle 1 (EC, Medic, ST...)", value="colors_part1.jpg", emoji="🎨", description="EC, Medic, ST, Kamino, K9, Senat"),
+            discord.SelectOption(label="Farbtabelle 2 (27st, 605th...)", value="colors_part2.jpg", emoji="🎨", description="27st, 605th, Staffeln, Regement..."),
+        ]
+        super().__init__(placeholder="Wähle eine Vorlage oder Farbtabelle...", options=options, custom_id="skin_gallery_select")
+
+    async def callback(self, interaction: discord.Interaction):
+        choice = self.values[0]
+        skins_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skins")
+        fpath = os.path.join(skins_dir, choice)
+        if not os.path.exists(fpath):
+            await interaction.response.send_message("❌ Vorlagen-Datei konnte nicht gefunden werden.", ephemeral=True)
+            return
+
+        file = discord.File(fpath, filename=choice)
+        pretty_title = choice.replace("template_", "").replace(".jpg", "").replace("_", " ").title()
+        embed = discord.Embed(
+            title=f"🎨 Vorlage: {pretty_title}",
+            description=(
+                "Tippe auf das Bild oder nutze Rechtsklick ➔ *Grafik speichern unter*, um die Vorlage herunterzuladen.\n\n"
+                "📌 **Wichtig:** Bitte verwende die offiziellen Einheitenfarben deiner Fraktion!"
+            ),
+            color=COLOR_PRIMARY
+        )
+        embed.set_image(url=f"attachment://{choice}")
+        embed.set_footer(text=f"ROA Skin Gallery • {DEV_FOOTER}")
+        await interaction.response.send_message(embed=embed, file=file, ephemeral=True)
+
+
+class SkinGalleryView(ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.add_item(SkinGallerySelect())
+
+
+# ==========================================
+# 7. VIEW: HAUPTPANEL IM DISCORD
 # ==========================================
 class TicketLauncherView(ui.View):
     def __init__(self, bot: commands.Bot, db: Database):
@@ -635,6 +720,56 @@ class Tickets(commands.Cog):
         # Registriere persistente Views für 100% Reboot- und Crash-Sicherheit
         self.bot.add_view(TicketLauncherView(self.bot, self.db))
         self.bot.add_view(TicketControlView(self.bot, self.db))
+        self.bot.add_view(SkinGalleryView())
+
+    skin_group = app_commands.Group(name="skin", description="Custom Skin Vorlagen und Einheitenfarben")
+
+    @skin_group.command(name="vorlagen", description="Zeigt alle offiziellen Custom-Skin Vorlagen, Attachments und Einheiten-Farbcodes")
+    async def show_skin_templates(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        skins_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skins")
+
+        guide_embed = discord.Embed(
+            title="🎨 Offizielle ROA Custom-Skin Vorlagen & Farbvorgaben",
+            description=(
+                "Willkommen in der Vorlagen-Zentrale der **Republic of Aurek**!\n\n"
+                "📌 **Offizielle Vorgabe der Serverleitung:**\n"
+                "> *„Ihr könnt euren Skin frei gestalten – Voraussetzung ist jedoch die Verwendung der offiziellen Einheitenfarben, damit man im RP sofort sieht, zu welcher Einheit ihr gehört!“*\n\n"
+                "👇 **Wähle unten im Dropdown-Menü**, um eine hochauflösende Vorlage herunterzuladen:"
+            ),
+            color=COLOR_PRIMARY,
+            timestamp=datetime.now()
+        )
+        guide_embed.add_field(
+            name="🛡️ Infanterie & Spezialfarben",
+            value=(
+                "• **27st:** `#2A8B7A`\n"
+                "• **605th:** `#2412AE`\n"
+                "• **ST (Schocktruppen):** `#851E1E`\n"
+                "• **Medic:** `#033A06`\n"
+                "• **EC:** `#C87B38`\n"
+                "• **Flametrooper:** `#9B5F2B`\n"
+                "• **Kamino:** `#474747` | **K9:** `#6C6C6C`"
+            ),
+            inline=True
+        )
+        guide_embed.add_field(
+            name="✈️ Staffeln & Flotte",
+            value=(
+                "• **Blaustaffel:** `#391FFF`\n"
+                "• **Goldstaffel:** `#D4AF37`\n"
+                "• **Schattenstaffel:** `#3A3A3A`\n"
+                "• **Senat Commando:** `#5A5CFF`\n"
+                "• **Clone Regement:** `#CFCFCF`"
+            ),
+            inline=True
+        )
+        guide_embed.set_footer(text=f"ROA Skin Department • {DEV_FOOTER}")
+        if self.bot.user and self.bot.user.display_avatar:
+            guide_embed.set_thumbnail(url=self.bot.user.display_avatar.url)
+
+        view = SkinGalleryView()
+        await interaction.followup.send(embed=guide_embed, view=view)
 
     tickets_group = app_commands.Group(name="tickets", description="Verwaltung des Ticket-Systems")
 
