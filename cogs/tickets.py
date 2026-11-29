@@ -26,6 +26,7 @@ import logging
 from typing import Optional, List
 from datetime import datetime
 import io
+import os
 
 from config import COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, TICKET_CATEGORIES, DEV_FOOTER
 from database.db import Database
@@ -59,10 +60,38 @@ class BaseTicketModal(ui.Modal):
             self.add_item(self.motivation)
 
         elif ticket_type == "skin":
-            self.skin_ic = ui.TextInput(label="IC-Name & Einheit", placeholder="z. B. 501st Lieutenant Alpha", max_length=100, required=True)
-            self.skin_link = ui.TextInput(label="Link zur Textur / Modell (Drive, Imgur, etc.)", placeholder="https://...", required=True)
-            self.skin_details = ui.TextInput(label="Beschreibung / Besonderheiten", style=discord.TextStyle.paragraph, placeholder="Farbakzente, Rüstungsdetails...", required=True)
+            self.skin_ic = ui.TextInput(
+                label="IC-Name & Rang",
+                placeholder="z. B. CT-5555 Fives | Captain",
+                max_length=100,
+                required=True
+            )
+            self.skin_einheit = ui.TextInput(
+                label="Einheit",
+                placeholder="z. B. 605th, 27st Blackpanther, Navy, Shock...",
+                max_length=100,
+                required=True
+            )
+            self.skin_klonart = ui.TextInput(
+                label="Klon-Art / Rüstungstyp",
+                placeholder="z. B. Normaler Klon (Phase 2), ARC Trooper, AVP, Pilot",
+                max_length=100,
+                required=True
+            )
+            self.skin_link = ui.TextInput(
+                label="Link zu Textur / Bild (Optional)",
+                placeholder="https://... oder lade es gleich hier im Ticket hoch",
+                required=False
+            )
+            self.skin_details = ui.TextInput(
+                label="Farbakzente & Besonderheiten",
+                style=discord.TextStyle.paragraph,
+                placeholder="Visor, Kama, Pauldron, Farbmuster, Wünsche...",
+                required=True
+            )
             self.add_item(self.skin_ic)
+            self.add_item(self.skin_einheit)
+            self.add_item(self.skin_klonart)
             self.add_item(self.skin_link)
             self.add_item(self.skin_details)
 
@@ -113,10 +142,13 @@ class BaseTicketModal(ui.Modal):
                 f"**Motivation:**\n{self.motivation.value}"
             )
         elif self.ticket_type == "skin":
+            link_val = self.skin_link.value.strip() if self.skin_link.value else "*Kein Link (wird im Kanal hochgeladen)*"
             reason_summary = (
-                f"**IC-Name:** {self.skin_ic.value}\n"
-                f"**Textur-Link:** {self.skin_link.value}\n\n"
-                f"**Details:**\n{self.skin_details.value}"
+                f"👤 **IC-Name & Rang:** {self.skin_ic.value}\n"
+                f"🛡️ **Einheit:** {self.skin_einheit.value}\n"
+                f"🪖 **Klon-Art / Rüstung:** {self.skin_klonart.value}\n"
+                f"🔗 **Textur- / Bild-Link:** {link_val}\n\n"
+                f"🎨 **Besonderheiten & Farbakzente:**\n{self.skin_details.value}"
             )
 
         # In DB speichern
@@ -145,6 +177,35 @@ class BaseTicketModal(ui.Modal):
         ping_content = f"{interaction.user.mention} {assigned_role.mention if assigned_role else ''}".strip()
         control_msg = await ticket_channel.send(content=ping_content, embed=embed, view=view)
         await control_msg.pin()
+
+        # Spezielle Anweisung & Vorlage für Custom Skins
+        if self.ticket_type == "skin":
+            skin_embed = discord.Embed(
+                title="🎨 Custom Skin – Vorlage & Datei-Upload",
+                description=(
+                    "📸 **Datei- & Bild-Upload:**\n"
+                    "Bitte lade hier im Kanal deine Texturdateien (`.png`, `.vmt`, `.vtf`), "
+                    "deine Referenzbilder oder Screenshots **direkt als Dateianhang** hoch!\n\n"
+                    "📥 **Offizielle Skin-Vorlage:**\n"
+                    "Nutze gerne unsere Skin-Vorlage als Basis für deinen Entwurf. "
+                    "Das Custom-Skin-Team wird sich in Kürze mit dir abstimmen."
+                ),
+                color=COLOR_PRIMARY
+            )
+            skin_embed.set_footer(text=f"ROA Skin-Department • {DEV_FOOTER}")
+
+            template_url = cfg.get("skin_template_url")
+            local_template_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "skin_template.png")
+
+            if os.path.exists(local_template_path):
+                template_file = discord.File(local_template_path, filename="skin_template.png")
+                skin_embed.set_image(url="attachment://skin_template.png")
+                await ticket_channel.send(embed=skin_embed, file=template_file)
+            elif template_url:
+                skin_embed.set_image(url=template_url)
+                await ticket_channel.send(embed=skin_embed)
+            else:
+                await ticket_channel.send(embed=skin_embed)
 
         await interaction.followup.send(
             f"✅ Dein Ticket wurde erfolgreich erstellt: {ticket_channel.mention}",

@@ -82,7 +82,8 @@ class Database:
                 ("birthday_channel_id", "INTEGER"),
                 ("birthday_role_id", "INTEGER"),
                 ("birthday_message_id", "INTEGER"),
-                ("github_url", "TEXT")
+                ("github_url", "TEXT"),
+                ("skin_template_url", "TEXT")
             ]
             for col_name, col_type in columns_to_add:
                 try:

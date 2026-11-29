@@ -112,6 +112,26 @@ class Admin(commands.Cog):
         embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    @setup_group.command(name="skin_template", description="Legt die Bild-Vorlage für Custom Skin Tickets fest")
+    @app_commands.describe(url="Bild-URL der Skin-Vorlage (z. B. Imgur- oder Discord-CDN Link)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_skin_template(self, interaction: discord.Interaction, url: str):
+        await interaction.response.defer(ephemeral=True)
+        if not url.startswith("http://") and not url.startswith("https://"):
+            url = f"https://{url}"
+
+        await self.db.update_settings(interaction.guild_id, **{"skin_template_url": url.strip()})
+
+        embed = discord.Embed(
+            title="✅ Custom Skin Vorlage aktualisiert",
+            description=f"Die Vorlage wurde erfolgreich hinterlegt und wird ab sofort in jedem neuen Custom-Skin-Ticket angezeigt.",
+            color=COLOR_SUCCESS,
+            timestamp=datetime.now()
+        )
+        embed.set_image(url=url.strip())
+        embed.set_footer(text=f"ROA Setup • {DEV_FOOTER}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
     @setup_group.command(name="dashboard", description="Übersicht aller aktuellen Server-Einstellungen")
     @app_commands.default_permissions(administrator=True)
     async def setup_dashboard(self, interaction: discord.Interaction):
