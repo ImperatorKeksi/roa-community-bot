@@ -41,6 +41,17 @@ class Admin(commands.Cog):
         self.db = db
         self.backup_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "backups")
         os.makedirs(self.backup_dir, exist_ok=True)
+        self.ctx_ban = app_commands.ContextMenu(
+            name="🔨 Bannen (mit DM)",
+            callback=self.context_ban_user
+        )
+        self.bot.tree.add_command(self.ctx_ban)
+
+    async def cog_unload(self):
+        try:
+            self.bot.tree.remove_command(self.ctx_ban.name, type=self.ctx_ban.type)
+        except Exception:
+            pass
 
     setup_group = app_commands.Group(name="setup", description="Zentrales Setup aller Bot-Module")
 
@@ -469,8 +480,6 @@ class Admin(commands.Cog):
         except Exception as e:
             await interaction.followup.send(f"❌ Fehler beim Bannen von {member}: {e}", ephemeral=True)
 
-    @app_commands.context_menu(name="🔨 Bannen (mit DM)")
-    @app_commands.default_permissions(ban_members=True)
     async def context_ban_user(self, interaction: discord.Interaction, member: discord.Member):
         if member.top_role >= interaction.user.top_role and interaction.guild.owner_id != interaction.user.id:
             await interaction.response.send_message("❌ Du kannst diesen Nutzer nicht bannen (Rollenhierarchie).", ephemeral=True)
