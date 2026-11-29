@@ -128,6 +128,9 @@ USER_ID_ALDARKVIKEX = 544854096692379658         # Zuständig für Custom Skins 
 CHANNEL_ID_ENTBANNUNGSANTRAG = 1576530835971244163  # Forum-Kanal #entbannungsantrag (Team Bereich)
 ENTBANNUNGSANTRAG_URL = "https://forms.gle/FRhnnPz5FkKGMPx89"  # Google Formular für Entbannungsanträge
 
+# Sicherheits-Falle (Anti-Bot Honeypot)
+CHANNEL_ID_BOT_TRAPPING = 1575549955513254039  # Kanal #bot-trapping (Automatischer Bann für Spambots)
+
 # Spezifische Einheiten-Rollen (Leiter & Stellv.)
 UNIT_ROLES = {
     "605th": {"leiter": 1576583801692225627, "stellv": 1576583934077042900, "name": "605th Bataillon"},

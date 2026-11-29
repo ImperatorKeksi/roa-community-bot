@@ -28,7 +28,8 @@ from typing import Optional
 
 from config import (
     COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER,
-    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_DISCORD_DEVELOPER
+    ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_DISCORD_DEVELOPER,
+    ROLE_ID_TEAM, DEV_DISCORD_ID, CHANNEL_ID_BOT_TRAPPING
 )
 from database.db import Database, DB_PATH
 
@@ -353,8 +354,76 @@ class Admin(commands.Cog):
         c_high = cfg.get("counting_highscore", 0)
         embed.add_field(name="🔢 Zahlenspiel", value=f"Kanal: {c_chan}\nAktuell: **{c_cur}** | Highscore: **{c_high}**", inline=True)
 
+        # Sicherheits-Falle (Anti-Bot Honeypot)
+        trap_id = cfg.get("bot_trapping_channel_id") or CHANNEL_ID_BOT_TRAPPING
+        trap_chan = f"<#{trap_id}>" if trap_id else "*Nicht konfiguriert*"
+        embed.add_field(name="🪤 Sicherheits-Falle", value=f"Kanal: {trap_chan}\nStatus: ✅ Aktiv (Auto-Bann)", inline=True)
+
         embed.set_footer(text=f"ROA Dashboard • {DEV_FOOTER}")
         await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="bottrap", description="Richtet den Honeypot-Kanal (Anti-Bot Falle) ein und sendet das Info-Embed")
+    @app_commands.describe(channel="Der Kanal für die Bot-Falle (Standard: #bot-trapping)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_bottrap(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        if not guild:
+            await interaction.followup.send("❌ Dieser Befehl kann nur auf einem Server ausgeführt werden.", ephemeral=True)
+            return
+
+        target_channel = channel or guild.get_channel(CHANNEL_ID_BOT_TRAPPING)
+        if not target_channel:
+            target_channel = discord.utils.get(guild.text_channels, name="bot-trapping")
+
+        if not target_channel:
+            await interaction.followup.send("❌ Kein Kanal gefunden. Bitte gib einen Kanal an oder erstelle #bot-trapping.", ephemeral=True)
+            return
+
+        # In DB speichern
+        await self.db.update_settings(guild.id, bot_trapping_channel_id=target_channel.id)
+
+        # Alte Bot-Nachrichten im Kanal bereinigen
+        deleted = 0
+        try:
+            async for m in target_channel.history(limit=25):
+                if m.author.id == self.bot.user.id or "bot-falle" in (m.content or "").lower() or (m.embeds and any("bot-falle" in (e.title or "").lower() or "sicherheits-falle" in (e.title or "").lower() for e in m.embeds)):
+                    try:
+                        await m.delete()
+                        deleted += 1
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.warning(f"Konnte alte Nachrichten in {target_channel.name} nicht löschen: {e}")
+
+        # Offizielles Embed im ROA-Design erstellen
+        embed = discord.Embed(
+            title="🪤 Sicherheits-Falle (Anti-Bot)",
+            description=(
+                "Dieser Kanal dient als **Bot-Falle**.\n"
+                "Jeder Bot-Account oder Spam-Account, der hier schreibt, wird **automatisch und dauerhaft gebannt**.\n\n"
+                "Bitte schreibe hier **nichts**."
+            ),
+            color=COLOR_DANGER
+        )
+        embed.set_footer(text=f"ROA Community • {DEV_FOOTER}")
+
+        try:
+            msg = await target_channel.send(embed=embed)
+            try:
+                await msg.pin()
+                await asyncio.sleep(1)
+                async for pm in target_channel.history(limit=5):
+                    if pm.type == discord.MessageType.pins_add:
+                        try:
+                            await pm.delete()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            await interaction.followup.send(f"✅ Sicherheits-Falle erfolgreich in {target_channel.mention} eingerichtet ({deleted} alte Nachrichten entfernt)!", ephemeral=True)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Fehler beim Senden des Embeds in {target_channel.mention}: {e}", ephemeral=True)
 
     backup_group = app_commands.Group(name="backup", description="Verwaltung von Datenbank-Backups")
 
@@ -556,6 +625,119 @@ class ContextBanModal(ui.Modal, title="Nutzer bannen & DM senden"):
             await interaction.followup.send(f"✅ **{member}** (`{member.id}`) wurde erfolgreich gebannt{dm_hint}", ephemeral=True)
         except Exception as e:
             await interaction.followup.send(f"❌ Fehler beim Bannen von {member}: {e}", ephemeral=True)
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """Honeypot-Listener: Erkennt Nachrichten im #bot-trapping Kanal und bannt Spambots sofort."""
+        # 1. Nur Server-Nachrichten prüfen
+        if not message.guild or not message.channel:
+            return
+
+        # 2. Prüfen, ob dieser Kanal als Bot-Falle konfiguriert ist
+        cfg = await self.db.get_settings(message.guild.id)
+        trap_channel_id = cfg.get("bot_trapping_channel_id") or CHANNEL_ID_BOT_TRAPPING
+        if message.channel.id != trap_channel_id:
+            return
+
+        # 3. Eigenen Bot ignorieren
+        if message.author.id == self.bot.user.id:
+            return
+
+        # 4. Schutz vor Selbstbann: Server-Besitzer, Entwickler & Teammitglieder sind immun
+        is_immune = (
+            message.author.id == message.guild.owner_id
+            or str(message.author.id) == str(DEV_DISCORD_ID)
+            or (isinstance(message.author, discord.Member) and (
+                message.author.guild_permissions.administrator
+                or message.author.guild_permissions.manage_guild
+                or any(r.id in (ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_TEAM, ROLE_ID_DISCORD_DEVELOPER) for r in message.author.roles)
+            ))
+        )
+        if is_immune:
+            logger.info(f"Honeypot-Schutz: Team/Admin {message.author} hat in #{message.channel.name} geschrieben (wird nicht gebannt).")
+            return
+
+        # 5. Ausgelöste Nachricht sofort löschen (verhindert Verbreitung von Phishing-/Scam-Links)
+        author = message.author
+        content_preview = message.content[:400] if message.content else "[Kein Text/Anhang]"
+        try:
+            await message.delete()
+        except Exception as e:
+            logger.warning(f"Konnte Honeypot-Nachricht von {author} in #{message.channel.name} nicht löschen: {e}")
+
+        # 6. Bann-Begründung und Zeitstempel definieren
+        ban_reason = f"[Sicherheits-Falle] Unerlaubte Nachricht in #{message.channel.name} gesendet (Anti-Bot Honeypot)"
+        now_ts = int(datetime.now().timestamp())
+
+        # 7. DM vor dem Bann an menschliche Nutzer senden (Bots erhalten keine DM)
+        from cogs.logs import BanAppealDMView
+        if isinstance(author, discord.Member) and not author.bot:
+            try:
+                dm_embed = discord.Embed(
+                    title="⚖️ Republic of Aurek — Sicherheits-Bann",
+                    description=(
+                        f"Hallo **{author.name}**,\n\n"
+                        f"du wurdest vom **Republic of Aurek** Community-Server gebannt.\n\n"
+                        f"**Grund:**\n`{ban_reason}`\n\n"
+                        f"**Ausgelöst durch:** Sicherheits-Kanal {message.channel.mention}\n"
+                        f"**Zeitpunkt:** <t:{now_ts}:F>\n\n"
+                        f"═══════════════════════════════════\n"
+                        f"📌 **Möglichkeit zur Entbannung:**\n"
+                        f"Falls du ein echter Spieler bist und die Warnung im Kanal übersehen hast, kannst du einen offiziellen **Entbannungsantrag** stellen.\n\n"
+                        f"Klicke unten auf **„📝 Google Formular öffnen“** und erkläre den Vorfall. Die Republic of Aurek Teamleitung prüft alle eingegangenen Anträge!"
+                    ),
+                    color=COLOR_DANGER,
+                    timestamp=datetime.now()
+                )
+                dm_embed.set_footer(text=f"ROA Community • {DEV_FOOTER}")
+                view = BanAppealDMView(self.bot, self.db)
+                await author.send(embed=dm_embed, view=view)
+            except Exception as e:
+                logger.info(f"Konnte Honeypot-DM nicht an {author} zustellen: {e}")
+
+        # 8. In DB speichern
+        try:
+            await self.db.save_ban_record(
+                user_id=author.id,
+                guild_id=message.guild.id,
+                ban_reason=ban_reason,
+                banned_by_id=self.bot.user.id,
+                banned_by_name=str(self.bot.user)
+            )
+        except Exception as e:
+            logger.error(f"Fehler beim Speichern des Honeypot-Banns in DB: {e}")
+
+        # 9. Account dauerhaft bannen und Nachrichten der letzten 24h bereinigen
+        try:
+            await message.guild.ban(author, reason=ban_reason, delete_message_seconds=86400)
+            logger.warning(f"🚨 HONEYPOT AUSGELÖST: {author} ({author.id}) wurde automatisch dauerhaft gebannt!")
+        except Exception as e:
+            logger.error(f"Fehler beim Ausführen des Honeypot-Banns gegen {author}: {e}")
+            return
+
+        # 10. Audit-Log an den Server-Log-Kanal senden
+        try:
+            server_logs_channel_id = cfg.get("server_logs_channel_id")
+            if server_logs_channel_id:
+                log_chan = message.guild.get_channel(server_logs_channel_id)
+                if log_chan:
+                    log_embed = discord.Embed(
+                        title="🪤 Sicherheits-Falle ausgelöst (Anti-Bot Honeypot)",
+                        description=(
+                            f"Ein verdächtiger Account hat in {message.channel.mention} geschrieben und wurde **sofort automatisch dauerhaft gebannt**.\n\n"
+                            f"👤 **Account:** {author.mention} (`{author.name}` | ID: `{author.id}`)\n"
+                            f"🤖 **Bot-Account:** {'Ja' if author.bot else 'Nein'}\n"
+                            f"⏰ **Zeitpunkt:** <t:{now_ts}:F> (<t:{now_ts}:R>)\n\n"
+                            f"💬 **Gelöschte Nachricht:**\n```{content_preview}```\n"
+                            f"🧹 **Aktion:** Sofortiger Server-Ausschluss & Bereinigung aller Nachrichten der letzten 24 Stunden."
+                        ),
+                        color=COLOR_DANGER,
+                        timestamp=datetime.now()
+                    )
+                    log_embed.set_footer(text=f"Anti-Bot System • User-ID: {author.id} • {DEV_FOOTER}")
+                    await log_chan.send(embed=log_embed)
+        except Exception as e:
+            logger.error(f"Fehler beim Senden des Honeypot-Audit-Logs: {e}")
 
 
 async def setup(bot: commands.Bot):

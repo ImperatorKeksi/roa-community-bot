@@ -87,7 +87,8 @@ class Database:
                 ("github_url", "TEXT"),
                 ("skin_template_url", "TEXT"),
                 ("server_logs_channel_id", "INTEGER"),
-                ("ticket_transcripts_channel_id", "INTEGER")
+                ("ticket_transcripts_channel_id", "INTEGER"),
+                ("bot_trapping_channel_id", "INTEGER")
             ]
             for col_name, col_type in columns_to_add:
                 try:
