@@ -29,7 +29,7 @@ from typing import Optional
 from config import (
     COLOR_PRIMARY, COLOR_SUCCESS, COLOR_WARNING, COLOR_DANGER, DEV_FOOTER,
     ROLE_ID_LEITUNG, ROLE_ID_TEAM_LEITUNG, ROLE_ID_STELLV_TEAM_LEITUNG, ROLE_ID_DISCORD_DEVELOPER,
-    ROLE_ID_TEAM, DEV_DISCORD_ID, CHANNEL_ID_BOT_TRAPPING
+    ROLE_ID_TEAM, DEV_DISCORD_ID, CHANNEL_ID_BOT_TRAPPING, CHANNEL_ID_SUPPORT_WARTERAUM
 )
 from database.db import Database, DB_PATH
 
@@ -359,8 +359,34 @@ class Admin(commands.Cog):
         trap_chan = f"<#{trap_id}>" if trap_id else "*Nicht konfiguriert*"
         embed.add_field(name="🪤 Sicherheits-Falle", value=f"Kanal: {trap_chan}\nStatus: ✅ Aktiv (Auto-Bann)", inline=True)
 
+        # Support-Warteraum (Wartemusik)
+        warteraum_id = cfg.get("warteraum_channel_id") or CHANNEL_ID_SUPPORT_WARTERAUM
+        w_chan = f"<#{warteraum_id}>" if warteraum_id else "*Nicht konfiguriert*"
+        embed.add_field(name="🎵 Support-Wartemusik", value=f"Kanal: {w_chan}\nStatus: ✅ Auto-Play (Lofi)", inline=True)
+
         embed.set_footer(text=f"ROA Dashboard • {DEV_FOOTER}")
         await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @setup_group.command(name="warteraum", description="Weist den Support-Warteraum für die automatische Wartemusik zu")
+    @app_commands.describe(channel="Der Sprachkanal für den Support-Warteraum (Standard: Warte-raum)")
+    @app_commands.default_permissions(administrator=True)
+    async def setup_warteraum(self, interaction: discord.Interaction, channel: Optional[discord.VoiceChannel] = None):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        if not guild:
+            await interaction.followup.send("❌ Nur auf einem Server verfügbar.", ephemeral=True)
+            return
+
+        target_channel = channel or guild.get_channel(CHANNEL_ID_SUPPORT_WARTERAUM)
+        if not target_channel:
+            target_channel = discord.utils.get(guild.voice_channels, name="Warte-raum")
+
+        if not target_channel:
+            await interaction.followup.send("❌ Kein Sprachkanal gefunden. Bitte gib einen Kanal an.", ephemeral=True)
+            return
+
+        await self.db.update_settings(guild.id, warteraum_channel_id=target_channel.id)
+        await interaction.followup.send(f"✅ Support-Warteraum für Wartemusik erfolgreich auf {target_channel.mention} gesetzt!", ephemeral=True)
 
     @setup_group.command(name="bottrap", description="Richtet den Honeypot-Kanal (Anti-Bot Falle) ein und sendet das Info-Embed")
     @app_commands.describe(channel="Der Kanal für die Bot-Falle (Standard: #bot-trapping)")

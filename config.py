@@ -131,6 +131,11 @@ ENTBANNUNGSANTRAG_URL = "https://forms.gle/FRhnnPz5FkKGMPx89"  # Google Formular
 # Sicherheits-Falle (Anti-Bot Honeypot)
 CHANNEL_ID_BOT_TRAPPING = 1575549955513254039  # Kanal #bot-trapping (Automatischer Bann für Spambots)
 
+# Support-Warteraum (Wartemusik)
+CHANNEL_ID_SUPPORT_WARTERAUM = 1571240008562511962  # Sprachkanal: Warte-raum (Support)
+DEFAULT_WARTERAUM_VOLUME = 0.20                      # 20% Lautstärke (angenehmer Lofi-Hintergrund)
+WARTERAUM_SONG_NAME = "The Clones Theme - Star Wars Lofi"
+
 # Spezifische Einheiten-Rollen (Leiter & Stellv.)
 UNIT_ROLES = {
     "605th": {"leiter": 1576583801692225627, "stellv": 1576583934077042900, "name": "605th Bataillon"},

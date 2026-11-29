@@ -91,6 +91,16 @@ Dieser Bot ist unter der **MIT-Lizenz** freigegeben. Der Code darf gerne studier
 * **Geburtstagssystem (`/geburtstag`):** Automatisches Gratulieren und temporäre Geburtstagsrolle für 24 Stunden.
 * **Einheiten-Roster (`/einheiten`):** Automatische Übersichtstabellen für Einheitsleitungen und Mitglieder.
 
+### 7. 🪤 Sicherheits-Falle (Anti-Bot Honeypot)
+* **Kanal `#bot-trapping`:** Schützt den Server vor automatisierten Raid- und Spambots.
+* **Auto-Bann:** Jeder unbefugte Bot- oder Spam-Account, der in den Kanal schreibt, wird sofort dauerhaft gebannt und alle Nachrichten der letzten 24h bereinigt.
+* **Immunität:** Server-Leitung, Teammitglieder und Entwickler sind durch automatische Berechtigungs-Checks vor versehentlichem Auslösen geschützt.
+
+### 8. 🎵 Automatische Support-Wartemusik
+* **Kanal `Warte-raum` (Support):** Spielt vollautomatisch *„The Clones Theme - Star Wars Lofi“* in Endlosschleife ab, sobald ein Nutzer den Support-Warteraum betritt.
+* **Ressourcenschonend:** Trennt die Verbindung nach einer kurzen Kulanzzeit automatisch, sobald der Raum leer ist (0% CPU / Bandbreite im Leerlauf).
+* **Volle Team-Kontrolle:** `/warteraum status`, `/warteraum volume [1-100]`, `/warteraum test`, `/warteraum start` und `/warteraum stop`. Bürowarteräume bleiben bewusst stumm.
+
 ---
 
 ## 🛠️ Technologie-Stack
