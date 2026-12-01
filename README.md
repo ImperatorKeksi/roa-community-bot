@@ -1,5 +1,7 @@
 # 🌌 Republic of Aurek Community (ROA) Discord Bot
 
+![Republic of Aurek Banner](assets/bot_banner_safezone.jpg)
+
 [![Entwickler](https://img.shields.io/badge/Programmiert%20von-Imperator%20Keksi-blue?style=for-the-badge)](https://guns.lol/imperatorkeksi)
 [![Website](https://img.shields.io/badge/Website-guns.lol%2Fimperatorkeksi-black?style=for-the-badge&logo=link)](https://guns.lol/imperatorkeksi)
 [![Discord](https://img.shields.io/badge/Discord-@imperatorkeksi-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/users/660922908427812885)
