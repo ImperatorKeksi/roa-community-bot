@@ -308,7 +308,7 @@ def resolve_unit_roles(guild: discord.Guild, unit_input: str, is_stellv: bool) -
         matched_key = "medic"
     elif "605" in u_lower:
         matched_key = "605th"
-    elif "27" in u_lower:
+    elif "27" in u_lower or "shadow" in u_lower:
         matched_key = "27st"
     elif "schock" in u_lower or "st" in u_lower.split():
         matched_key = "schock"

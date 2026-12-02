@@ -139,7 +139,7 @@ WARTERAUM_SONG_NAME = "The Clones Theme - Star Wars Lofi"
 # Spezifische Einheiten-Rollen (Leiter & Stellv.)
 UNIT_ROLES = {
     "605th": {"leiter": 1576583801692225627, "stellv": 1576583934077042900, "name": "605th Bataillon"},
-    "27st": {"leiter": 1576584127224881162, "stellv": 1576584278232535140, "name": "27st Blackpanther"},
+    "27st": {"leiter": 1576584127224881162, "stellv": 1576584278232535140, "name": "27st Shadow"},
     "medic": {"leiter": 1576584371786359036, "stellv": 1576584501386154098, "name": "27st Medical Corps"},
     "schock": {"leiter": 1576584638242234509, "stellv": 1576584714653925486, "name": "Schocktruppen"},
     "navy": {"leiter": 1576585428805353522, "stellv": 1576585503312977920, "name": "Republic Navy"},

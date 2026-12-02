@@ -39,7 +39,7 @@ ROA_UNIT_CATEGORIES = [
         "category": "—— 🪖 Infanterie ——",
         "units": [
             {"name": "605th Bataillon", "prefix": "⚔️ ", "default_l": "Frei", "default_s": "Frei"},
-            {"name": "27st Blackpanther Bataillon", "prefix": "⚔️ ", "default_l": "Frei", "default_s": "Frei"},
+            {"name": "27st Shadow Bataillon", "prefix": "⚔️ ", "default_l": "Frei", "default_s": "Frei"},
             {"name": "Clone Regiment", "prefix": "⚔️ ", "default_l": "Frei", "default_s": "Frei"}
         ]
     },
@@ -70,7 +70,7 @@ ROA_UNIT_CATEGORIES = [
 
 STANDARD_UNITS = [
     "605th Bataillon",
-    "27st Blackpanther Bataillon",
+    "27st Shadow Bataillon",
     "Clone Regiment",
     "Navy",
     "AVP",
